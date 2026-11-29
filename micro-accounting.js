@@ -3,6 +3,7 @@
   if(document.body.dataset.emmaSpace==='limagecils') return;
 
   const rentActivity='Sous-location';
+  const defaultRentReserve=12000;
   const prices=[
     {label:'Facturation administrative', unit:'h', price:45},
     {label:'Dossier CPF', unit:'dossier', price:70},
@@ -138,13 +139,43 @@
     content.innerHTML=`<h3>Caisse · Sous-traitance administrative</h3>
       ${current.entries.map(entry=>`<p>${escape(entry.date)} · ${escape(prices[entry.type].label)} · ${entry.quantity} × ${money(entry.price*100)} · ${entry.invoice?escape(entry.invoice):'À facturer'} ${entry.invoice?'':`<button class="btn bg" data-edit="${escape(entry.id)}">Modifier</button>`}</p>`).join('')||'<p>Aucune saisie ce mois-ci.</p>'}
       <button class="btn bd" data-draft ${pending.length||current.draft?'':'disabled'}>${current.draft?'Reprendre le brouillon':'Créer la facture du mois'}</button>
-      <h3>Sous-location</h3>
+      ${renderRentSummary()}
       <button class="btn bd" data-rent ${current.invoices.some(invoice=>invoice.kind==='rent')?'disabled':''}>${current.rentDraft?'Reprendre la facture de sous-location':'Créer la facture de sous-location'}</button>
       <h3>Factures du mois</h3>
       ${current.invoices.map(invoice=>`<p>${escape(invoice.number)} · ${escape(invoice.customer)} · ${money(invoice.total)} · ${invoice.paid===invoice.total?'Payée':'Reste '+money(invoice.total-(invoice.paid||0))} · <button class="btn bg" data-print="${escape(invoice.number)}">Voir la facture</button></p>`).join('')||'<p>Aucune facture validée.</p>'}
       <h3>Recettes encaissées</h3>
       ${(current.receipts||[]).map(row=>`<p>${escape(row.date)} · ${escape(row.activity)} · ${money(row.amount)} ${escape(row.invoice||'')}</p>`).join('')||'<p>Aucun encaissement saisi.</p>'}
       `;
+  }
+
+  function renderRentSummary(){
+    const received=current.receipts.filter(row=>row.activity===rentActivity).reduce((sum,row)=>sum+row.amount,0);
+    const estimate=current.rentReserveCents??defaultRentReserve;
+    const reserved=received>0?estimate:0;
+    return `<section aria-labelledby="micro-rent-title" style="margin:16px 0;padding:14px;border:1px solid #eadce5;border-radius:12px;background:#fff8fc">
+      <h3 id="micro-rent-title">Sous-location</h3>
+      <table style="width:100%;margin:8px 0;text-align:left"><tbody>
+      <tr><th scope="row">Loyer encaissé</th><td style="text-align:right">${money(received)}</td></tr>
+      <tr><th scope="row">Provision impôts et prélèvements sociaux</th><td style="text-align:right">${money(reserved)}</td></tr>
+      <tr><th scope="row">Disponible après provision</th><td style="text-align:right"><strong>${money(received-reserved)}</strong></td></tr>
+      </tbody></table>
+      <p>Estimation mensuelle ${money(estimate)} · Hors chiffre d’affaires Urssaf</p>
+      <button type="button" class="btn bg" data-rent-reserve>Modifier la provision du mois</button>
+      </section>`;
+  }
+
+  function openRentReserve(){
+    setEditor('Provision de sous-location',`<form>
+      <label>Montant à mettre de côté pour ${escape(monthInput.value)} (€)
+      <input name="reserve" type="number" inputmode="decimal" min="0" step=".01" required value="${(current.rentReserveCents??defaultRentReserve)/100}"></label>
+      <p>Cette estimation réduit uniquement le disponible de la sous-location après encaissement.</p>
+      <button class="btn bd">Enregistrer</button></form>`);
+    editor.querySelector('form').onsubmit=event=>{
+      event.preventDefault();
+      const cents=Math.round(event.target.elements.reserve.valueAsNumber*100);
+      if(!Number.isSafeInteger(cents)||cents<0) return;
+      save(data=>{data.rentReserveCents=cents;});
+    };
   }
 
   function openEntry(entry){
@@ -434,6 +465,7 @@
     if(button.dataset.edit) openEntry(current.entries.find(entry=>entry.id===button.dataset.edit));
     if(button.hasAttribute('data-draft')) openDraft();
     if(button.hasAttribute('data-rent')) openDraft('rent');
+    if(button.hasAttribute('data-rent-reserve')) openRentReserve();
     if(button.dataset.print) previewInvoice(current.invoices.find(invoice=>invoice.number===button.dataset.print));
   };
 
