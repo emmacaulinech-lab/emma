@@ -4,15 +4,11 @@
   const app=document.getElementById('app');
 
   if(!emmaMicroFrame){
-    let frame,frameIsTest;
+    let frame;
     const open=document.createElement('button');
     open.className='logout-btn';
     open.textContent='Micro →';
-    const testButton=document.createElement('button');
-    testButton.type='button';
-    testButton.className='logout-btn';
-    testButton.textContent='Tester la Micro';
-    app.querySelector('.hdr-title').after(open,testButton);
+    app.querySelector('.hdr-title').after(open);
     window.emmaMicroSession=()=>({
       user:chargementReussi&&currentUser?.uid===emmaValidatedUid?currentUser:null,
       owner:userRef,auth,db
@@ -21,26 +17,21 @@
       if(frame) frame.hidden=true;
       app.classList.add('visible');
     };
-    function openFrame(test){
+    open.onclick=()=>{
       if(!window.emmaMicroSession().user) return;
-      if(frame&&frameIsTest!==test){frame.remove();frame=undefined;}
       if(!frame){
-        frameIsTest=test;
         frame=document.createElement('iframe');
         frame.title='Ma compta · Micro';
         frame.style.cssText='border:0;position:fixed;inset:0;width:100%;height:100%;z-index:999;background:white';
         const url=new URL(location.href);
         url.searchParams.set('compta','micro');
-        if(test) url.searchParams.set('microTest','1');
-        else url.searchParams.delete('microTest');
+        url.searchParams.delete('microTest');
         frame.src=url.href;
         document.body.append(frame);
       }
       frame.hidden=false;
       app.classList.remove('visible');
-    }
-    open.onclick=()=>openFrame(false);
-    testButton.onclick=()=>openFrame(true);
+    };
     const lock=verrouillerSessionEmma;
     verrouillerSessionEmma=function(){
       frame?.remove();
