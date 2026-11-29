@@ -28,6 +28,52 @@
 
   const content=panel.querySelector('[data-content]');
   const status=panel.querySelector('[role=status]');
+  const dialog=document.createElement('dialog');
+  dialog.className='micro-dialog';
+  dialog.setAttribute('aria-labelledby','micro-dialog-title');
+  dialog.innerHTML='<header><h2 id="micro-dialog-title"></h2><button type="button" aria-label="Fermer">×</button></header><div data-editor></div><p class="micro-status" role="status"></p>';
+  document.body.append(dialog);
+  const editor=dialog.querySelector('[data-editor]');
+  const modalStatus=dialog.querySelector('[role=status]');
+  const style=document.createElement('style');
+  style.textContent=`
+    .micro-dialog { width:min(32rem,calc(100% - 28px)); max-height:calc(100dvh - 32px); margin:auto; padding:0; border:1px solid #eadce5; border-radius:22px; background:#fffcfe; color:#2e2530; box-shadow:0 24px 80px #35243d40; }
+    .micro-dialog.micro-wide { width:min(53rem,calc(100% - 28px)); }
+    .micro-dialog::backdrop { background:#33253955; backdrop-filter:blur(3px); }
+    .micro-dialog > header { position:sticky; top:0; z-index:1; display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 20px; background:#fff8fc; border-bottom:1px solid #eadce5; }
+    .micro-dialog h2 { margin:0; font-size:1.15rem; }
+    .micro-dialog > header button { border:0; border-radius:50%; width:36px; height:36px; background:#f6eaf2; color:#543e53; cursor:pointer; font-size:1.4rem; }
+    .micro-dialog [data-editor] { padding:16px 20px 20px; }
+    .micro-dialog form { display:grid; gap:12px; }
+    .micro-dialog form p { margin:0; }
+    .micro-dialog form label { display:grid; gap:5px; min-width:0; font-size:.88rem; font-weight:600; }
+    .micro-dialog .micro-quantities { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; }
+    .micro-dialog .micro-quantities label { padding:10px; border-radius:12px; background:#faf1f7; }
+    .micro-dialog form input,.micro-dialog form select { box-sizing:border-box; width:100%; min-width:0; min-height:36px; padding:6px 8px; border:1px solid #e6d4e3; border-radius:8px; color:inherit; background:white; }
+    .micro-dialog form small { color:#6e5368; font-weight:400; }
+    .micro-dialog [data-lines] p { display:grid; grid-template-columns:2fr .75fr .85fr 1fr auto; gap:5px; margin-bottom:8px; }
+    .micro-dialog .micro-status { margin:0 20px 14px; color:#8a3255; }
+    .micro-dialog .micro-status:empty { display:none; }
+    @media(max-width:530px){ .micro-dialog [data-lines] p { grid-template-columns:repeat(3,minmax(0,1fr)); } .micro-dialog [data-lines] p input:first-child { grid-column:1/-1; } }
+  `;
+  document.head.append(style);
+  function setStatus(message){
+    status.textContent=message;
+    if(dialog.open) modalStatus.textContent=message;
+  }
+  function setEditor(title,html,wide=false){
+    dialog.classList.toggle('micro-wide',wide);
+    dialog.querySelector('h2').textContent=title;
+    editor.innerHTML=html;
+    modalStatus.textContent='';
+    if(!dialog.open) dialog.showModal();
+  }
+  function closeEditor(){
+    if(dialog.open) dialog.close();
+  }
+  dialog.querySelector('header button').onclick=closeEditor;
+  dialog.addEventListener('close',()=>{if(!dialog.open){editor.replaceChildren();modalStatus.textContent='';}});
+
   const monthInput=panel.querySelector('input');
   monthInput.value=today().slice(0,7);
   const dateDefault=()=>today().startsWith(monthInput.value)?today():monthInput.value+'-01';
@@ -41,21 +87,21 @@
     current=null;
     content.replaceChildren();
     if(!userRef||!currentUser||!monthInput.value){
-      status.textContent='Sélectionne un mois après connexion.';
+      setStatus('Sélectionne un mois après connexion.');
       return;
     }
-    status.textContent='Chargement…';
+    setStatus('Chargement…');
     try{
       const [snapshot,configuration]=await Promise.all([getMonth(monthInput.value).get(),settings().get()]);
       if(request!==revision) return;
       current={...empty(),...snapshot.data()};
       rates={esthetiqueSocial:'',esthetiqueTax:'',adminSocial:'',adminTax:'',...configuration.data()};
-      status.textContent='';
+      setStatus('');
       render();
       charges.innerHTML=renderCharges();
       if(showEntry){showEntry=false;openEntry();}
     }catch(error){
-      if(request===revision) status.textContent='Chargement impossible. Sélectionne à nouveau le mois.';
+      if(request===revision) setStatus('Chargement impossible. Sélectionne à nouveau le mois.');
       console.error(error);
     }
   }
@@ -65,7 +111,7 @@
     const reference=getMonth(monthInput.value);
     const request=revision;
     busy=true;
-    status.textContent='Enregistrement…';
+    setStatus('Enregistrement…');
     try{
       await db.runTransaction(async transaction=>{
         const snapshot=await transaction.get(reference);
@@ -76,9 +122,9 @@
         transaction.set(reference,data);
         if(relatedReference&&!sameMonth) transaction.set(relatedReference,related);
       });
-      if(request===revision) await refresh();
+      if(request===revision){closeEditor();await refresh();}
     }catch(error){
-      if(request===revision) status.textContent=error.message;
+      if(request===revision) setStatus(error.message);
     }finally{
       busy=false;
     }
@@ -86,13 +132,13 @@
 
   function render(){
     const pending=current.entries.filter(entry=>!entry.invoice);
-    content.innerHTML=`<div data-editor></div><h3>Caisse · Sous-traitance administrative</h3>
+    content.innerHTML=`<h3>Caisse · Sous-traitance administrative</h3>
       ${current.entries.map(entry=>`<p>${escape(entry.date)} · ${escape(prices[entry.type].label)} · ${entry.quantity} × ${money(entry.price*100)} · ${entry.invoice?escape(entry.invoice):'À facturer'} ${entry.invoice?'':`<button class="btn bg" data-edit="${escape(entry.id)}">Modifier</button>`}</p>`).join('')||'<p>Aucune saisie ce mois-ci.</p>'}
       <button class="btn bd" data-draft ${pending.length||current.draft?'':'disabled'}>${current.draft?'Reprendre le brouillon':'Créer la facture du mois'}</button>
       <h3>Sous-location</h3>
       <button class="btn bd" data-rent ${current.invoices.some(invoice=>invoice.kind==='rent')?'disabled':''}>${current.rentDraft?'Reprendre la facture de sous-location':'Créer la facture de sous-location'}</button>
       <h3>Factures du mois</h3>
-      ${current.invoices.map(invoice=>`<p>${escape(invoice.number)} · ${escape(invoice.customer)} · ${money(invoice.total)} · ${invoice.paid===invoice.total?'Payée':'Reste '+money(invoice.total-(invoice.paid||0))} · <button class="btn bg" data-print="${escape(invoice.number)}">Imprimer / PDF</button></p>`).join('')||'<p>Aucune facture validée.</p>'}
+      ${current.invoices.map(invoice=>`<p>${escape(invoice.number)} · ${escape(invoice.customer)} · ${money(invoice.total)} · ${invoice.paid===invoice.total?'Payée':'Reste '+money(invoice.total-(invoice.paid||0))} · <button class="btn bg" data-print="${escape(invoice.number)}">Voir la facture</button></p>`).join('')||'<p>Aucune facture validée.</p>'}
       <h3>Recettes encaissées</h3>
       ${(current.receipts||[]).map(row=>`<p>${escape(row.date)} · ${escape(row.activity)} · ${money(row.amount)} ${escape(row.invoice||'')}</p>`).join('')||'<p>Aucun encaissement saisi.</p>'}
       `;
@@ -100,24 +146,23 @@
 
   function openEntry(entry){
     if(!current) return;
-    const editor=content.querySelector('[data-editor]');
-    editor.innerHTML=`<form><h3>${entry?'Modifier la saisie':'Saisir mon administratif'}</h3>
+    setEditor(entry?'Modifier la saisie':'Administratif',`<form>
       <label>Date <input class="fi" name="date" type="date" value="${entry?.date||dateDefault()}" required></label>
-      ${prices.map((line,index)=>`<p><label>${line.label} · ${money(line.price*100)}/${line.unit} <input class="fi" name="quantity${index}" type="number" min="0" step="${index?'1':'0.01'}" value="${entry?.type===index?entry.quantity:''}" ${entry&&entry.type!==index?'disabled':''}></label></p>`).join('')}
-      <button class="btn bd">Enregistrer</button></form>`;
+      <div class="micro-quantities">${prices.map((line,index)=>`<label>${line.label} <small>${money(line.price*100)} / ${line.unit}</small><input class="fi" name="quantity${index}" type="number" inputmode="${index?'numeric':'decimal'}" min="0" step="${index?'1':'0.01'}" value="${entry?.type===index?entry.quantity:''}" ${entry&&entry.type!==index?'disabled':''}></label>`).join('')}</div>
+      <button class="btn bd">Enregistrer</button></form>`);
     editor.querySelector('form').onsubmit=event=>{
       event.preventDefault();
       const values=new FormData(event.target);
       const date=values.get('date');
       if(!date.startsWith(monthInput.value+'-')){
-        status.textContent='Choisis une date dans le mois affiché.';
+        setStatus('Choisis une date dans le mois affiché.');
         return;
       }
       const rows=prices.flatMap((line,type)=>{
         const quantity=Number(values.get('quantity'+type));
         return quantity>0?[{id:entry?.id||crypto.randomUUID(),date,type,quantity,price:line.price}]:[];
       });
-      if(!rows.length){status.textContent='Saisis au moins une quantité.';return;}
+      if(!rows.length){setStatus('Saisis au moins une quantité.');return;}
       save(data=>{
         if(entry&&!data.entries.some(row=>row.id===entry.id&&!row.invoice)){
           throw new Error('Cette saisie a déjà été facturée.');
@@ -129,25 +174,24 @@
 
   function openReceipt(movement){
     if(!current) return;
-    const editor=content.querySelector('[data-editor]');
-    editor.innerHTML=`<form><h3>Saisir un encaissement</h3>
+    setEditor('Enregistrer un règlement',`<form>
       <label>Date <input name="date" type="date" value="${movement?.date||dateDefault()}" required ${movement?"readonly":""}></label>
       <label>Activité <select name="activity"><option>Esthétique</option><option>Administratif</option><option>${rentActivity}</option></select></label>
       <label>Montant (€) <input name="amount" type="number" min=".01" step=".01" value="${movement?movement.amount/100:""}" required ${movement?"readonly":""}></label>
       <label>Référence de facture (facultative) <input name="invoice" placeholder="MIC-AAAA-NNNN"></label>
       <label>Mois des prestations de cette facture <input type="month" name="invoiceMonth" value="${monthInput.value}"></label>
-      <button class="btn bd">Enregistrer</button></form>`;
+      <button class="btn bd">Enregistrer</button></form>`);
     editor.querySelector('form').onsubmit=event=>{
       event.preventDefault();
       const fields=Object.fromEntries(new FormData(event.target));
       if(!fields.date.startsWith(monthInput.value+'-')){
-        status.textContent='Choisis une date dans le mois affiché.';
+        setStatus('Choisis une date dans le mois affiché.');
         return;
       }
       const receipt={date:fields.date,activity:fields.activity,invoice:fields.invoice.trim().toUpperCase(),amount:Math.round(Number(fields.amount)*100)};
       if(!Number.isSafeInteger(receipt.amount)||receipt.amount<=0) return;
       if(receipt.invoice&&!fields.invoiceMonth){
-        status.textContent='Choisis le mois de la facture.';
+        setStatus('Choisis le mois de la facture.');
         return;
       }
       save((data,invoiceMonth)=>{
@@ -196,7 +240,6 @@
     const rent=kind==='rent';
     const draftField=rent?'rentDraft':'draft';
     if(!current) return;
-    const editor=content.querySelector('[data-editor]');
     const request=revision;
     let seller={};
     try{
@@ -218,7 +261,7 @@
       customerAddress:rent?'1055 chemin de la vallée, 13400 Aubagne':[seller.sellerAddress,seller.sellerCity].filter(Boolean).join(', '),
       customerSiret:rent?'':seller.sellerSiret||'', date:today()
     };
-    editor.innerHTML=`<form><h3>Brouillon · Facture de ${rent?'sous-location':'sous-traitance'}</h3>
+    setEditor(rent?'Facture de sous-location':'Facture de sous-traitance',`<form>
       ${[['issuer','Émettrice'],['issuerAddress','Adresse Micro'],['issuerSiret','SIRET Micro'],['customer','Cliente'],['customerAddress','Adresse cliente'],['customerSiret','SIRET cliente']].map(([key,label])=>`<p><label>${label} <input class="fi" name="${key}" value="${escape(draft[key])}" required></label></p>`).join('')}
       <label>Date de facture <input name="date" type="date" value="${escape(draft.date)}" required></label>
       <label>Échéance <input name="due" type="date" value="${escape(draft.due||draft.date)}" required></label>
@@ -226,7 +269,7 @@
       <div data-lines></div><p>Total <strong data-total></strong></p>
       <button type="button" class="btn bg" data-add>Ajouter une ligne</button>
       <button class="btn bg" name="action" value="draft" formnovalidate>Enregistrer le brouillon</button>
-      <button class="btn bd" name="action" value="issue">Valider la facture</button></form>`;
+      <button class="btn bd" name="action" value="issue">Valider la facture</button></form>`,true);
     const form=editor.querySelector('form');
     if(rent) form.elements.vatNote.value=draft.vatNote||'';
     const container=form.querySelector('[data-lines]');
@@ -257,7 +300,7 @@
       const issue=event.submitter.value==='issue';
       if(issue&&(!next.lines.length||total(next.lines)<=0||next.due<next.date||
         ![next.issuerSiret,next.customerSiret].every(siret=>/^\d{14}$/.test(siret.replace(/\s/g,''))))) {
-        status.textContent='Vérifie les lignes, les dates et les SIRET avant de valider.';
+        setStatus('Vérifie les lignes, les dates et les SIRET avant de valider.');
         return;
       }
       if(issue) issueInvoice(next);
@@ -274,7 +317,7 @@
     const original=new Map(current.entries.map(entry=>[entry.id,entry]));
     const request=revision;
     busy=true;
-    status.textContent='Validation…';
+    setStatus('Validation…');
     try{
       await db.runTransaction(async transaction=>{
         const [snapshot,sequence]=await Promise.all([transaction.get(reference),transaction.get(counter)]);
@@ -295,31 +338,65 @@
         transaction.set(counter,{last});
         transaction.set(reference,data);
       });
-      if(request===revision) await refresh();
+      if(request===revision){closeEditor();await refresh();}
     }catch(error){
-      if(request===revision) status.textContent=error.message;
+      if(request===revision) setStatus(error.message);
     }finally{
       busy=false;
     }
   }
 
-  function printInvoice(invoice){
-    const page=window.open('','_blank');
-    if(!page){status.textContent='Autorise les fenêtres surgissantes pour imprimer.';return;}
-    page.opener=null;
-    page.document.title=invoice.number;
-    page.document.body.style.cssText='font:16px system-ui;margin:40px';
-    page.document.body.innerHTML=`<h1>Facture ${escape(invoice.number)}</h1>
-      <p>Émise le ${escape(invoice.date)} · ${invoice.kind==='rent'?'Sous-location de':'Prestations de'} ${escape(invoice.period)}</p>
-      <p><strong>${escape(invoice.issuer)} EI</strong><br>${escape(invoice.issuerAddress)}<br>SIRET ${escape(invoice.issuerSiret)}</p>
-      <p>Facturée à <strong>${escape(invoice.customer)}</strong><br>${escape(invoice.customerAddress)}<br>SIRET ${escape(invoice.customerSiret)}</p>
-      <table style="width:100%;text-align:left"><thead><tr><th>Prestation</th><th>Quantité</th><th>Tarif</th><th>Total</th></tr></thead><tbody>
-      ${invoice.lines.map(line=>`<tr><td>${escape(line.label)}</td><td>${line.quantity} ${escape(line.unit)}</td><td>${money(line.price*100)}</td><td>${money(total([line]))}</td></tr>`).join('')}</tbody></table>
-      <h2>Total à payer · ${money(invoice.total)}</h2>
-      <p>${escape(invoice.kind==='rent'?invoice.vatNote:'TVA non applicable, art. 293 B du CGI.')}</p>
-      <p>Échéance ${escape(invoice.due)} · Paiement par virement. Escompte pour paiement anticipé : néant.</p>
-      <p>Pénalités de retard : taux de refinancement de la BCE majoré de 10 points. Indemnité forfaitaire pour frais de recouvrement : 40 €.</p>`;
-    page.print();
+  const invoiceStyle=`
+    .micro-invoice { box-sizing:border-box; max-width:800px; margin:auto; padding:clamp(14px,4vw,40px); background:#fff; color:#302738; font:14px/1.5 system-ui,sans-serif; border:1px solid #e9dce5; border-radius:16px; }
+    .micro-invoice .invoice-header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:end; gap:10px; border-bottom:3px solid #a66786; padding-bottom:12px; margin-bottom:18px; }
+    .micro-invoice h1 { margin:0; color:#58344e; font:32px/1.15 Georgia,serif; }
+    .micro-invoice p { margin:4px 0; }
+    .micro-invoice .invoice-parties { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); gap:10px; margin:18px 0; }
+    .micro-invoice .invoice-parties section,.micro-invoice .invoice-total { padding:12px; border:1px solid #e9dce5; border-radius:10px; background:#faf4f8; overflow-wrap:anywhere; }
+    .micro-invoice .invoice-party-label { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:#754761; }
+    .micro-invoice .invoice-table { overflow-x:auto; }
+    .micro-invoice table { width:100%; border-collapse:collapse; }
+    .micro-invoice th,.micro-invoice td { padding:8px 5px; border-bottom:1px solid #e9dce5; text-align:right; }
+    .micro-invoice th:first-child,.micro-invoice td:first-child { text-align:left; overflow-wrap:anywhere; }
+    .micro-invoice .invoice-total { width:fit-content; margin:16px 0 18px auto; display:flex; gap:20px; align-items:baseline; }
+    .micro-invoice .invoice-total strong { font-size:21px; }
+    .micro-invoice footer { font-size:11px; color:#5e5263; }
+    @media print { @page { size:A4; margin:15mm; } .micro-invoice { border:0; padding:0; max-width:none; } .micro-invoice tr,.micro-invoice .invoice-parties,.invoice-total { break-inside:avoid; } }
+  `;
+  style.textContent+=invoiceStyle;
+  function invoiceMarkup(invoice){
+    const rent=invoice.kind==='rent';
+    const date=value=>new Date(value+'T12:00:00').toLocaleDateString('fr-FR');
+    return `<article class="micro-invoice">
+      <div class="invoice-header"><div><h1>Facture</h1><p>${rent?'Sous-location':'Sous-traitance administrative'}</p></div>
+      <div><strong>${escape(invoice.number)}</strong><p>Émise le ${escape(date(invoice.date))}</p></div></div>
+      <p><strong>Période</strong> ${escape(invoice.period)}</p>
+      <div class="invoice-parties">
+      <section><div class="invoice-party-label">Émettrice</div><strong>${escape(invoice.issuer)} EI</strong><p>${escape(invoice.issuerAddress)}<br>SIRET ${escape(invoice.issuerSiret)}</p></section>
+      <section><div class="invoice-party-label">Facturée à</div><strong>${escape(invoice.customer)}</strong><p>${escape(invoice.customerAddress)}<br>SIRET ${escape(invoice.customerSiret)}</p></section></div>
+      <div class="invoice-table"><table><thead><tr><th>Désignation</th><th>Quantité</th><th>Tarif</th><th>Total</th></tr></thead><tbody>
+      ${invoice.lines.map(line=>`<tr><td>${escape(line.label)}</td><td>${line.quantity} ${escape(line.unit)}</td><td>${money(line.price*100)}</td><td>${money(total([line]))}</td></tr>`).join('')}</tbody></table></div>
+      <div class="invoice-total">Total à payer <strong>${money(invoice.total)}</strong></div>
+      <footer><p>${escape(rent?invoice.vatNote:'TVA non applicable, art. 293 B du CGI.')}</p>
+      <p>Échéance le ${escape(date(invoice.due))} · Paiement par virement · Escompte pour paiement anticipé : néant.</p>
+      <p>Pénalités de retard : taux de refinancement de la BCE majoré de 10 points. Indemnité forfaitaire pour frais de recouvrement : 40 €.</p></footer></article>`;
+  }
+
+  function previewInvoice(invoice){
+    const markup=invoiceMarkup(invoice);
+    setEditor('Aperçu de la facture',`<p><button type="button" class="btn bd" data-print-page>Imprimer / Enregistrer en PDF</button></p>${markup}`,true);
+    editor.querySelector('[data-print-page]').onclick=()=>{
+      const page=window.open('','_blank');
+      if(!page){setStatus('Autorise les fenêtres surgissantes pour imprimer.');return;}
+      page.opener=null;
+      page.document.title=invoice.number;
+      const sheet=page.document.createElement('style');
+      sheet.textContent=invoiceStyle;
+      page.document.head.append(sheet);
+      page.document.body.innerHTML=markup;
+      page.focus();
+      page.print();
+    };
   }
 
   monthInput.onchange=refresh;
@@ -343,7 +420,7 @@
     try{
       await settings().set(Object.fromEntries(new FormData(event.target)),{merge:true});
       await refresh();
-    }catch(error){status.textContent=error.message;}
+    }catch(error){setStatus(error.message);}
   };
   content.onclick=event=>{
     const button=event.target.closest('button');
@@ -351,7 +428,7 @@
     if(button.dataset.edit) openEntry(current.entries.find(entry=>entry.id===button.dataset.edit));
     if(button.hasAttribute('data-draft')) openDraft();
     if(button.hasAttribute('data-rent')) openDraft('rent');
-    if(button.dataset.print) printInvoice(current.invoices.find(invoice=>invoice.number===button.dataset.print));
+    if(button.dataset.print) previewInvoice(current.invoices.find(invoice=>invoice.number===button.dataset.print));
   };
 
   for(const label of document.querySelectorAll('label.mini-action, #view-dashboard label')){
