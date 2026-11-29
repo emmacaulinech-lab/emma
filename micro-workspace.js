@@ -4,11 +4,15 @@
   const app=document.getElementById('app');
 
   if(!emmaMicroFrame){
-    let frame;
+    let frame,frameIsTest;
     const open=document.createElement('button');
     open.className='logout-btn';
     open.textContent='Micro →';
-    app.querySelector('.hdr-title').after(open);
+    const testButton=document.createElement('button');
+    testButton.type='button';
+    testButton.className='logout-btn';
+    testButton.textContent='Tester la Micro';
+    app.querySelector('.hdr-title').after(open,testButton);
     window.emmaMicroSession=()=>({
       user:chargementReussi&&currentUser?.uid===emmaValidatedUid?currentUser:null,
       owner:userRef,auth,db
@@ -17,20 +21,26 @@
       if(frame) frame.hidden=true;
       app.classList.add('visible');
     };
-    open.onclick=()=>{
+    function openFrame(test){
       if(!window.emmaMicroSession().user) return;
+      if(frame&&frameIsTest!==test){frame.remove();frame=undefined;}
       if(!frame){
+        frameIsTest=test;
         frame=document.createElement('iframe');
         frame.title='Ma compta · Micro';
         frame.style.cssText='border:0;position:fixed;inset:0;width:100%;height:100%;z-index:999;background:white';
         const url=new URL(location.href);
         url.searchParams.set('compta','micro');
+        if(test) url.searchParams.set('microTest','1');
+        else url.searchParams.delete('microTest');
         frame.src=url.href;
         document.body.append(frame);
       }
       frame.hidden=false;
       app.classList.remove('visible');
-    };
+    }
+    open.onclick=()=>openFrame(false);
+    testButton.onclick=()=>openFrame(true);
     const lock=verrouillerSessionEmma;
     verrouillerSessionEmma=function(){
       frame?.remove();
@@ -40,11 +50,17 @@
     return;
   }
 
-  const {user,owner}=window.parent.emmaMicroSession();
-  if(!user||!owner){
+  const {user,owner:account}=window.parent.emmaMicroSession();
+  if(!user||!account){
     window.parent.fermerComptaMicro?.();
     return;
   }
+  const testMode=new URLSearchParams(location.search).get('microTest')==='1';
+  const owner=testMode?{
+    collection(name){
+      return {doc:id=>account.collection(name).doc('essai-micro-'+id)};
+    }
+  }:account;
   // Firestore is running in the parent window and checks object prototypes.
   // The accounting documents contain only JSON data.
   window.emmaMicroFirestoreData=value=>window.parent.JSON.parse(JSON.stringify(value));
@@ -73,11 +89,55 @@
   const back=app.querySelector('.hdr .logout-btn');
   back.textContent='← SAS';
   back.onclick=()=>window.parent.fermerComptaMicro();
-  app.querySelector('.hdr-title span').textContent='Comptabilité Micro';
+  app.querySelector('.hdr-title span').textContent=testMode?'Micro · Essai':'Comptabilité Micro';
   app.querySelector('.hdr-right .logout-btn')?.remove();
   app.querySelector('.emma-bottom-nav')?.remove();
   app.querySelector('.tab[onclick*="factures"]')?.remove();
   document.getElementById('loginPage').style.display='none';
+
+  if(testMode){
+    const banner=document.createElement('div');
+    banner.style.cssText='display:flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:10px;padding:10px;background:#fff2d9;color:#644519';
+    banner.innerHTML='<strong>Mode essai · Comptabilité fictive</strong><button class="btn bg bsm" type="button">Charger un exemple de rapprochement</button><span role="status"></span>';
+    app.querySelector('.tabs').after(banner);
+    const demo=banner.querySelector('button');
+    const status=banner.querySelector('[role=status]');
+    for(const input of app.querySelectorAll('input[onchange*="importerPlanity"]')){
+      input.disabled=true;
+      const label=input.closest('label');
+      if(label) label.hidden=true;
+    }
+    demo.onclick=async()=>{
+      if(!chargementReussi||demo.disabled) return;
+      demo.disabled=true;
+      status.textContent='Création de l’exemple…';
+      const date=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
+      const month=date.slice(0,7);
+      const number='ESSAI-'+genId();
+      const invoice={id:number,kind:'admin',number,period:month,date,due:date,
+        issuer:'Entreprise fictive',issuerAddress:'Adresse de démonstration',issuerSiret:'',
+        customer:'Client de démonstration',customerAddress:'Adresse de démonstration',customerSiret:'',
+        lines:[{label:'Prestation administrative',quantity:10,unit:'h',price:45,ids:[]}],total:45000};
+      const movements=[200,250].map(montant=>({id:genId(),date,nom:'Virement de démonstration · '+montant+' €',montant,categorie:'VIR',tva:0}));
+      try{
+        const bank=owner.collection('modules').doc('micro-comptabilite');
+        const invoices=owner.collection('modules').doc('microAccounting-'+month);
+        DB.banque=await db.runTransaction(async transaction=>{
+          const [bankDoc,invoiceDoc]=await Promise.all([transaction.get(bank),transaction.get(invoices)]);
+          const rows=JSON.parse(bankDoc.data()?.banque||'[]').concat(movements);
+          const stored=invoiceDoc.data()||{};
+          transaction.set(bank,emmaMicroFirestoreData({banque:JSON.stringify(rows)}),emmaMicroFirestoreData({merge:true}));
+          transaction.set(invoices,emmaMicroFirestoreData({invoices:[...(stored.invoices||[]),invoice]}),emmaMicroFirestoreData({merge:true}));
+          return rows;
+        });
+        status.textContent='Facture fictive de 450 € et deux virements de 200 € et 250 € prêts.';
+        goTab('banque',app.querySelector('.tab[onclick*="banque"]'));
+      }catch(error){
+        console.error(error);
+        status.textContent='Impossible de charger l’exemple. Réessaie.';
+      }finally{demo.disabled=false;}
+    };
+  }
 
   const prestationEncaissee=row=>(!row.typeCaisse||row.typeCaisse==='prestation')
     && row.horsRedevance!==true && row.montant>0
@@ -166,7 +226,7 @@
     dialog.showModal();
   }
 
-  for(const view of ['fixes','variables']){
+  for(const view of testMode?[]:['fixes','variables']){
     const button=document.createElement('button');
     button.type='button';
     button.className='btn bg';
