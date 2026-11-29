@@ -89,6 +89,92 @@
   redevDue=rows=>rows.filter(prestationEncaissee)
     .reduce((sum,row)=>sum+Number(row.montant),0)*PARAMS.redev;
 
+  function modelesDeCharges(rows,table,month){
+    const sourceMonth=rows.map(row=>row.mois).filter(value=>/^\d{4}-\d{2}$/.test(value)).sort().at(-1);
+    return rows.filter(row=>row.mois===sourceMonth&&row.nom?.trim()
+      && !(table==='variables'&&['TVA','REDEVANCE','ACHAT','ACHATS'].includes(row.nom.trim().toUpperCase())))
+      .map(row=>({
+        id:genId(),mois:month,nom:row.nom.trim(),montant:0,
+        prev:-Math.abs(Number(row.prev)||Number(row.montant)||0),
+        ...(table==='fixes'?{paye:false}:{})
+      }));
+  }
+
+  function ouvrirRepriseCharges(){
+    if(!chargementReussi) return;
+    const dialog=document.createElement('dialog');
+    dialog.style.cssText='margin:auto;width:min(420px,calc(100% - 28px));border:1px solid #eadce5;border-radius:20px;padding:20px;background:#fffcfe;color:#2e2530';
+    dialog.innerHTML='<form style="display:grid;gap:12px"><h2>Reprendre les charges SAS</h2><p>Copie les lignes du dernier mois disponible de chaque rubrique en charges prévues.</p><label>Mois Micro <input class="fi" type="month" name="month" required></label><p role="status"></p><div style="display:flex;gap:8px"><button class="btn bg" type="button">Annuler</button><button class="btn bd">Reprendre</button></div></form>';
+    const form=dialog.querySelector('form');
+    form.elements.month.value=[new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'}).slice(0,7),'2026-12'].sort().at(-1);
+    const [cancel,submit]=form.querySelectorAll('button');
+    const status=form.querySelector('[role=status]');
+    cancel.onclick=()=>dialog.close();
+    dialog.addEventListener('close',()=>dialog.remove());
+    dialog.addEventListener('cancel',event=>{if(submit.disabled) event.preventDefault();});
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(submit.disabled) return;
+      const month=form.elements.month.value;
+      if(!/^\d{4}-\d{2}$/.test(month)) return;
+      submit.disabled=cancel.disabled=true;
+      status.textContent='Reprise en cours…';
+      try{
+        const sas=owner.collection('modules').doc('comptabilite');
+        const micro=owner.collection('modules').doc('micro-comptabilite');
+        const tables=['fixes','variables'];
+        const source=(await sas.get()).data()||{};
+        const legacy=tables.some(table=>source[table]==null)
+          ?(await owner.collection('data').doc('main').get()).data()||{}:{};
+        const templates=Object.fromEntries(tables.map(table=>[
+          table,modelesDeCharges(JSON.parse(source[table]??legacy[table]??'[]'),table,month)
+        ]));
+        const result=await db.runTransaction(async transaction=>{
+          const stored=(await transaction.get(micro)).data()||{};
+          let imported=0;
+          const merged={};
+          for(const table of tables){
+            const rows=JSON.parse(stored[table]||'[]');
+            const present=new Set(rows.filter(row=>row.mois===month).map(row=>row.nom.trim().toLowerCase()));
+            for(const template of templates[table]){
+              const key=template.nom.toLowerCase();
+              if(present.has(key)) continue;
+              present.add(key);
+              rows.push(template);
+              imported++;
+            }
+            merged[table]=rows;
+          }
+          if(imported) transaction.set(micro,emmaMicroFirestoreData({
+            fixes:JSON.stringify(merged.fixes),variables:JSON.stringify(merged.variables)
+          }),emmaMicroFirestoreData({merge:true}));
+          return {imported,merged};
+        });
+        DB.fixes=result.merged.fixes;
+        DB.variables=result.merged.variables;
+        renderOngletCompta();
+        dialog.close();
+        toast(result.imported?result.imported+' charge(s) prévue(s) reprise(s)':'Aucune charge supplémentaire à reprendre');
+      }catch(error){
+        console.error(error);
+        status.textContent='La reprise a échoué. Tu peux réessayer.';
+      }finally{
+        submit.disabled=cancel.disabled=false;
+      }
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  for(const view of ['fixes','variables']){
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='btn bg';
+    button.textContent='Reprendre de la SAS';
+    button.onclick=ouvrirRepriseCharges;
+    app.querySelector('#view-'+view+' .sh button:last-child')?.before(button);
+  }
+
   const fields=['caisse','banque','fixes','chargesLissees','semainesPerso','variables','prestations','salaires','salairePlan','conseilsFinanciersIgnores','apprentissageRapprochements'];
   (async()=>{
     const [ledger,parameters]=await Promise.all([
