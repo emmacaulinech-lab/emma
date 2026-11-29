@@ -2,6 +2,7 @@
   'use strict';
   if(document.body.dataset.emmaSpace==='limagecils') return;
 
+  const rentActivity='Sous-location';
   const prices=[
     {label:'Facturation administrative', unit:'h', price:45},
     {label:'Dossier CPF', unit:'dossier', price:70},
@@ -14,7 +15,7 @@
   const money=cents=>(cents/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
   const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
   const total=lines=>lines.reduce((sum,line)=>sum+Math.round(line.quantity*line.price*100),0);
-  const empty=()=>({entries:[],draft:null,invoices:[],receipts:[],bank:[]});
+  const empty=()=>({entries:[],draft:null,rentDraft:null,invoices:[],receipts:[],bank:[]});
   if(!emmaMicroFrame) return;
   const getMonth=month=>emmaMicroOwner.collection('modules').doc('microAccounting-'+month);
   const settings=()=>emmaMicroOwner.collection('modules').doc('microAccountingSettings');
@@ -22,7 +23,7 @@
   const app=document.getElementById('app');
   const panel=document.createElement('section');
   panel.style.cssText='padding:16px';
-  panel.innerHTML='<details><summary>Administratif · Factures LIMAGE CILS</summary><label>Mois <input type="month" class="fi"></label> <button class="btn bg" data-entry>Administratif</button> <button class="btn bg" data-receipt>Encaissement administratif</button><p role="status"></p><div data-content></div></details>';
+  panel.innerHTML='<details><summary>Administratif et sous-location</summary><label>Mois <input type="month" class="fi"></label> <button class="btn bg" data-entry>Administratif</button> <button class="btn bg" data-receipt>Enregistrer un règlement</button><p role="status"></p><div data-content></div></details>';
   document.getElementById('view-caisse').prepend(panel);
 
   const content=panel.querySelector('[data-content]');
@@ -88,8 +89,10 @@
     content.innerHTML=`<div data-editor></div><h3>Caisse · Sous-traitance administrative</h3>
       ${current.entries.map(entry=>`<p>${escape(entry.date)} · ${escape(prices[entry.type].label)} · ${entry.quantity} × ${money(entry.price*100)} · ${entry.invoice?escape(entry.invoice):'À facturer'} ${entry.invoice?'':`<button class="btn bg" data-edit="${escape(entry.id)}">Modifier</button>`}</p>`).join('')||'<p>Aucune saisie ce mois-ci.</p>'}
       <button class="btn bd" data-draft ${pending.length||current.draft?'':'disabled'}>${current.draft?'Reprendre le brouillon':'Créer la facture du mois'}</button>
-      <h3>Factures LIMAGE CILS</h3>
-      ${current.invoices.map(invoice=>`<p>${escape(invoice.number)} · ${money(invoice.total)} · ${invoice.paid===invoice.total?'Payée':'Reste '+money(invoice.total-(invoice.paid||0))} · <button class="btn bg" data-print="${escape(invoice.number)}">Imprimer / PDF</button></p>`).join('')||'<p>Aucune facture validée.</p>'}
+      <h3>Sous-location</h3>
+      <button class="btn bd" data-rent ${current.invoices.some(invoice=>invoice.kind==='rent')?'disabled':''}>${current.rentDraft?'Reprendre la facture de sous-location':'Créer la facture de sous-location'}</button>
+      <h3>Factures du mois</h3>
+      ${current.invoices.map(invoice=>`<p>${escape(invoice.number)} · ${escape(invoice.customer)} · ${money(invoice.total)} · ${invoice.paid===invoice.total?'Payée':'Reste '+money(invoice.total-(invoice.paid||0))} · <button class="btn bg" data-print="${escape(invoice.number)}">Imprimer / PDF</button></p>`).join('')||'<p>Aucune facture validée.</p>'}
       <h3>Recettes encaissées</h3>
       ${(current.receipts||[]).map(row=>`<p>${escape(row.date)} · ${escape(row.activity)} · ${money(row.amount)} ${escape(row.invoice||'')}</p>`).join('')||'<p>Aucun encaissement saisi.</p>'}
       `;
@@ -129,7 +132,7 @@
     const editor=content.querySelector('[data-editor]');
     editor.innerHTML=`<form><h3>Saisir un encaissement</h3>
       <label>Date <input name="date" type="date" value="${movement?.date||dateDefault()}" required ${movement?"readonly":""}></label>
-      <label>Activité <select name="activity"><option>Esthétique</option><option>Administratif</option></select></label>
+      <label>Activité <select name="activity"><option>Esthétique</option><option>Administratif</option><option>${rentActivity}</option></select></label>
       <label>Montant (€) <input name="amount" type="number" min=".01" step=".01" value="${movement?movement.amount/100:""}" required ${movement?"readonly":""}></label>
       <label>Référence de facture (facultative) <input name="invoice" placeholder="MIC-AAAA-NNNN"></label>
       <label>Mois des prestations de cette facture <input type="month" name="invoiceMonth" value="${monthInput.value}"></label>
@@ -143,14 +146,15 @@
       }
       const receipt={date:fields.date,activity:fields.activity,invoice:fields.invoice.trim().toUpperCase(),amount:Math.round(Number(fields.amount)*100)};
       if(!Number.isSafeInteger(receipt.amount)||receipt.amount<=0) return;
-      if(receipt.invoice&&(!fields.invoiceMonth||receipt.activity!=='Administratif')){
-        status.textContent='Pour une facture LIMAGE CILS, choisis Administratif et le mois des prestations.';
+      if(receipt.invoice&&!fields.invoiceMonth){
+        status.textContent='Choisis le mois de la facture.';
         return;
       }
       save((data,invoiceMonth)=>{
         if(receipt.invoice){
           const invoice=invoiceMonth.invoices.find(item=>item.number===receipt.invoice);
           if(!invoice) throw new Error('Facture introuvable pour ce mois.');
+          if(receipt.activity!==(invoice.kind==='rent'?rentActivity:'Administratif')) throw new Error('Choisis la catégorie correspondant à la facture.');
           const paid=(invoice.paid||0)+receipt.amount;
           if(paid>invoice.total) throw new Error('Le paiement dépasse le solde de la facture.');
           invoice.paid=paid;
@@ -188,37 +192,43 @@
       <button class="btn bd">Enregistrer les taux</button></form></details>`;
   }
 
-  async function openDraft(){
+  async function openDraft(kind='admin'){
+    const rent=kind==='rent';
+    const draftField=rent?'rentDraft':'draft';
     if(!current) return;
     const editor=content.querySelector('[data-editor]');
     const request=revision;
     let seller={};
     try{
-      const settings=await db.collection('emmaFacturation').doc(currentUser.uid).collection('private').doc('settings').get();
-      seller=settings.data()?.seller||{};
+      if(!rent){
+        const settings=await db.collection('emmaFacturation').doc(currentUser.uid).collection('private').doc('settings').get();
+        seller=settings.data()?.seller||{};
+      }
     }catch(error){console.error(error);}
     if(request!==revision||!editor.isConnected) return;
     const rows=current.entries.filter(entry=>!entry.invoice);
-    const draft=current.draft||{
+    const draft=current[draftField]||{
       id:crypto.randomUUID(),
-      lines:prices.flatMap((line,type)=>{
+      lines:rent?[{label:'Sous-location d’une partie du local · '+monthInput.value,quantity:1,unit:'mois',price:500,ids:[]}]:prices.flatMap((line,type)=>{
         const sources=rows.filter(entry=>entry.type===type);
         return sources.length?[{...line,quantity:sources.reduce((sum,entry)=>sum+entry.quantity,0),ids:sources.map(entry=>entry.id)}]:[];
       }),
       issuer:'',issuerAddress:'',issuerSiret:'',
-      customer:seller.sellerName||'LIMAGE CILS',
-      customerAddress:[seller.sellerAddress,seller.sellerCity].filter(Boolean).join(', '),
-      customerSiret:seller.sellerSiret||'', date:today()
+      customer:rent?'LE STUDIO DU SOURCILS':seller.sellerName||'LIMAGE CILS',
+      customerAddress:rent?'1055 chemin de la vallée, 13400 Aubagne':[seller.sellerAddress,seller.sellerCity].filter(Boolean).join(', '),
+      customerSiret:rent?'':seller.sellerSiret||'', date:today()
     };
-    editor.innerHTML=`<form><h3>Brouillon · Facture de sous-traitance</h3>
+    editor.innerHTML=`<form><h3>Brouillon · Facture de ${rent?'sous-location':'sous-traitance'}</h3>
       ${[['issuer','Émettrice'],['issuerAddress','Adresse Micro'],['issuerSiret','SIRET Micro'],['customer','Cliente'],['customerAddress','Adresse cliente'],['customerSiret','SIRET cliente']].map(([key,label])=>`<p><label>${label} <input class="fi" name="${key}" value="${escape(draft[key])}" required></label></p>`).join('')}
       <label>Date de facture <input name="date" type="date" value="${escape(draft.date)}" required></label>
       <label>Échéance <input name="due" type="date" value="${escape(draft.due||draft.date)}" required></label>
+      ${rent?' <p><label>Mention TVA applicable <input class="fi" name="vatNote" required></label></p>':''}
       <div data-lines></div><p>Total <strong data-total></strong></p>
       <button type="button" class="btn bg" data-add>Ajouter une ligne</button>
       <button class="btn bg" name="action" value="draft" formnovalidate>Enregistrer le brouillon</button>
       <button class="btn bd" name="action" value="issue">Valider la facture</button></form>`;
     const form=editor.querySelector('form');
+    if(rent) form.elements.vatNote.value=draft.vatNote||'';
     const container=form.querySelector('[data-lines]');
     const getLines=()=>[...container.children].map(row=>{
       const fields=row.querySelectorAll('input');
@@ -243,7 +253,7 @@
     form.querySelector('[data-add]').onclick=()=>addLine({label:'',quantity:1,unit:'dossier',price:0});
     form.onsubmit=event=>{
       event.preventDefault();
-      const next={...Object.fromEntries(new FormData(form)),id:draft.id,lines:getLines()};
+      const next={...Object.fromEntries(new FormData(form)),id:draft.id,kind,lines:getLines()};
       const issue=event.submitter.value==='issue';
       if(issue&&(!next.lines.length||total(next.lines)<=0||next.due<next.date||
         ![next.issuerSiret,next.customerSiret].every(siret=>/^\d{14}$/.test(siret.replace(/\s/g,''))))) {
@@ -251,7 +261,7 @@
         return;
       }
       if(issue) issueInvoice(next);
-      else save(data=>{data.draft=next;});
+      else save(data=>{data[draftField]=next;});
     };
   }
 
@@ -269,7 +279,7 @@
       await db.runTransaction(async transaction=>{
         const [snapshot,sequence]=await Promise.all([transaction.get(reference),transaction.get(counter)]);
         const data={...empty(),...snapshot.data()};
-        if(data.invoices.some(invoice=>invoice.id===draft.id)) throw new Error('Cette facture a déjà été validée.');
+        if(data.invoices.some(invoice=>invoice.id===draft.id||(draft.kind==='rent'&&invoice.kind==='rent'))) throw new Error('Cette facture a déjà été validée.');
         for(const id of ids){
           const entry=data.entries.find(row=>row.id===id);
           const previous=original.get(id);
@@ -281,7 +291,7 @@
         const number='MIC-'+year+'-'+String(last).padStart(4,'0');
         data.entries=data.entries.map(entry=>ids.has(entry.id)?{...entry,invoice:number}:entry);
         data.invoices.push({...draft,number,total:total(draft.lines),period:reference.id.slice(-7)});
-        data.draft=null;
+        data[draft.kind==='rent'?'rentDraft':'draft']=null;
         transaction.set(counter,{last});
         transaction.set(reference,data);
       });
@@ -300,13 +310,13 @@
     page.document.title=invoice.number;
     page.document.body.style.cssText='font:16px system-ui;margin:40px';
     page.document.body.innerHTML=`<h1>Facture ${escape(invoice.number)}</h1>
-      <p>Émise le ${escape(invoice.date)} · Prestations de ${escape(invoice.period)}</p>
+      <p>Émise le ${escape(invoice.date)} · ${invoice.kind==='rent'?'Sous-location de':'Prestations de'} ${escape(invoice.period)}</p>
       <p><strong>${escape(invoice.issuer)} EI</strong><br>${escape(invoice.issuerAddress)}<br>SIRET ${escape(invoice.issuerSiret)}</p>
       <p>Facturée à <strong>${escape(invoice.customer)}</strong><br>${escape(invoice.customerAddress)}<br>SIRET ${escape(invoice.customerSiret)}</p>
       <table style="width:100%;text-align:left"><thead><tr><th>Prestation</th><th>Quantité</th><th>Tarif</th><th>Total</th></tr></thead><tbody>
       ${invoice.lines.map(line=>`<tr><td>${escape(line.label)}</td><td>${line.quantity} ${escape(line.unit)}</td><td>${money(line.price*100)}</td><td>${money(total([line]))}</td></tr>`).join('')}</tbody></table>
       <h2>Total à payer · ${money(invoice.total)}</h2>
-      <p>TVA non applicable, art. 293 B du CGI.</p>
+      <p>${escape(invoice.kind==='rent'?invoice.vatNote:'TVA non applicable, art. 293 B du CGI.')}</p>
       <p>Échéance ${escape(invoice.due)} · Paiement par virement. Escompte pour paiement anticipé : néant.</p>
       <p>Pénalités de retard : taux de refinancement de la BCE majoré de 10 points. Indemnité forfaitaire pour frais de recouvrement : 40 €.</p>`;
     page.print();
@@ -340,6 +350,7 @@
     if(!button||!current) return;
     if(button.dataset.edit) openEntry(current.entries.find(entry=>entry.id===button.dataset.edit));
     if(button.hasAttribute('data-draft')) openDraft();
+    if(button.hasAttribute('data-rent')) openDraft('rent');
     if(button.dataset.print) printInvoice(current.invoices.find(invoice=>invoice.number===button.dataset.print));
   };
 
