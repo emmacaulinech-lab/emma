@@ -20,6 +20,7 @@
   if(!emmaMicroFrame) return;
   const getMonth=month=>emmaMicroOwner.collection('modules').doc('microAccounting-'+month);
   const settings=()=>emmaMicroOwner.collection('modules').doc('microAccountingSettings');
+  let issuerProfile={};
   let rates={esthetiqueSocial:'',esthetiqueTax:'',adminSocial:'',adminTax:''};
   const app=document.getElementById('app');
   const panel=document.createElement('section');
@@ -96,6 +97,7 @@
       const [snapshot,configuration]=await Promise.all([getMonth(monthInput.value).get(),settings().get()]);
       if(request!==revision) return;
       current={...empty(),...snapshot.data()};
+      issuerProfile=configuration.data()?.issuerProfile||{};
       rates={esthetiqueSocial:'',esthetiqueTax:'',adminSocial:'',adminTax:'',...configuration.data()};
       setStatus('');
       render();
@@ -280,20 +282,22 @@
         const sources=rows.filter(entry=>entry.type===type);
         return sources.length?[{...line,quantity:sources.reduce((sum,entry)=>sum+entry.quantity,0),ids:sources.map(entry=>entry.id)}]:[];
       }),
-      issuer:'',issuerAddress:'',issuerSiret:'',
+      issuer:issuerProfile.issuer||'',issuerAddress:issuerProfile.issuerAddress||'',issuerSiret:issuerProfile.issuerSiret||'',
       customer:rent?'LE STUDIO DU SOURCILS':seller.sellerName||'LIMAGE CILS',
       customerAddress:rent?'1055 chemin de la vallée, 13400 Aubagne':[seller.sellerAddress,seller.sellerCity].filter(Boolean).join(', '),
       customerSiret:rent?'':seller.sellerSiret||'', date:today()
     };
     setEditor(rent?'Facture de sous-location':'Facture de sous-traitance',`<form>
-      ${[['issuer','Émettrice'],['issuerAddress','Adresse Micro'],['issuerSiret','SIRET Micro'],['customer','Cliente'],['customerAddress','Adresse cliente'],['customerSiret','SIRET cliente']].map(([key,label])=>`<p><label>${label} <input class="fi" name="${key}" value="${escape(draft[key])}" required></label></p>`).join('')}
+      ${[['issuer','Émettrice'],['issuerAddress','Adresse Micro'],['issuerSiret','SIRET Micro'],['customer','Cliente'],['customerAddress','Adresse cliente'],['customerSiret','SIRET cliente']].map(([key,label])=>`<p><label>${label} <input class="fi" name="${key}" value="${escape(draft[key]||issuerProfile[key])}" required></label></p>`).join('')}
+      <button type="button" class="btn bg" data-save-issuer>Mémoriser mes coordonnées Micro</button>
       <label>Date de facture <input name="date" type="date" value="${escape(draft.date)}" required></label>
       <label>Échéance <input name="due" type="date" value="${escape(draft.due||draft.date)}" required></label>
       ${rent?' <p><label>Mention TVA applicable <input class="fi" name="vatNote" required></label></p>':''}
       <div data-lines></div><p>Total <strong data-total></strong></p>
       <button type="button" class="btn bg" data-add>Ajouter une ligne</button>
+      <button type="button" class="btn bg" data-preview-draft>Voir l’aperçu</button>
       <button class="btn bg" name="action" value="draft" formnovalidate>Enregistrer le brouillon</button>
-      <button class="btn bd" name="action" value="issue">Valider la facture</button></form>`,true);
+      <button class="btn bd" name="action" value="issue">Valider la facture</button></form><div data-draft-preview hidden></div>`,true);
     const form=editor.querySelector('form');
     if(rent) form.elements.vatNote.value=draft.vatNote||'';
     const container=form.querySelector('[data-lines]');
@@ -316,6 +320,39 @@
       updateTotal();
     }
     draft.lines.forEach(addLine);
+    const saveIssuer=form.querySelector('[data-save-issuer]');
+    saveIssuer.onclick=async()=>{
+      const fields=new FormData(form);
+      const profile=Object.fromEntries(['issuer','issuerAddress','issuerSiret'].map(key=>[key,fields.get(key).trim()]));
+      profile.issuerSiret=profile.issuerSiret.replace(/\s/g,'');
+      if(!profile.issuer||(profile.issuerSiret&&!/^\d{14}$/.test(profile.issuerSiret))){
+        setStatus('Renseigne ton nom. Si tu ajoutes ton SIRET, il doit contenir 14 chiffres.');
+        return;
+      }
+      saveIssuer.disabled=true;
+      try{
+        await settings().set(emmaMicroFirestoreData({issuerProfile:profile}),emmaMicroFirestoreData({merge:true}));
+        issuerProfile=profile;
+        setStatus('Coordonnées mémorisées pour tes prochaines factures Micro.');
+      }catch(error){
+        console.error(error);
+        setStatus('Impossible de mémoriser tes coordonnées. Réessaie.');
+      }finally{saveIssuer.disabled=false;}
+    };
+    const draftPreview=editor.querySelector('[data-draft-preview]');
+    form.querySelector('[data-preview-draft]').onclick=()=>{
+      const lines=getLines();
+      const preview={...Object.fromEntries(new FormData(form)),kind,lines,period:monthInput.value,number:'BROUILLON',total:total(lines)};
+      draftPreview.innerHTML='<button type="button" class="btn bg" data-back-draft>Retour au brouillon</button>'+invoiceMarkup(preview);
+      form.hidden=true;
+      form.style.display='none';
+      draftPreview.hidden=false;
+      draftPreview.querySelector('[data-back-draft]').onclick=()=>{
+        draftPreview.hidden=true;
+        form.hidden=false;
+        form.style.display='';
+      };
+    };
     form.oninput=updateTotal;
     form.querySelector('[data-add]').onclick=()=>addLine({label:'',quantity:1,unit:'dossier',price:0});
     form.onsubmit=event=>{
@@ -393,7 +430,7 @@
   style.textContent+=invoiceStyle;
   function invoiceMarkup(invoice){
     const rent=invoice.kind==='rent';
-    const date=value=>new Date(value+'T12:00:00').toLocaleDateString('fr-FR');
+    const date=value=>value?new Date(value+'T12:00:00').toLocaleDateString('fr-FR'):'—';
     return `<article class="micro-invoice">
       <div class="invoice-header"><div><h1>Facture</h1><p>${rent?'Sous-location':'Sous-traitance administrative'}</p></div>
       <div><strong>${escape(invoice.number)}</strong><p>Émise le ${escape(date(invoice.date))}</p></div></div>
