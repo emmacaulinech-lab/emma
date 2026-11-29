@@ -96,7 +96,7 @@
     }
   }
 
-  async function save(change){
+  async function save(change, relatedReference){
     if(busy||!current||!userRef) return;
     const reference=getMonth(monthInput.value);
     const request=revision;
@@ -106,8 +106,11 @@
       await db.runTransaction(async transaction=>{
         const snapshot=await transaction.get(reference);
         const data={...empty(),...snapshot.data()};
-        change(data);
+        const sameMonth=relatedReference?.id===reference.id;
+        const related=relatedReference&&!sameMonth?{...empty(),...(await transaction.get(relatedReference)).data()}:data;
+        change(data,related);
         transaction.set(reference,data);
+        if(relatedReference&&!sameMonth) transaction.set(relatedReference,related);
       });
       if(request===revision) await refresh();
     }catch(error){
@@ -123,7 +126,7 @@
       ${current.entries.map(entry=>`<p>${escape(entry.date)} · ${escape(prices[entry.type].label)} · ${entry.quantity} × ${money(entry.price*100)} · ${entry.invoice?escape(entry.invoice):'À facturer'} ${entry.invoice?'':`<button class="btn bg" data-edit="${escape(entry.id)}">Modifier</button>`}</p>`).join('')||'<p>Aucune saisie ce mois-ci.</p>'}
       <button class="btn bd" data-draft ${pending.length||current.draft?'':'disabled'}>${current.draft?'Reprendre le brouillon':'Créer la facture du mois'}</button>
       <h3>Factures LIMAGE CILS</h3>
-      ${current.invoices.map(invoice=>`<p>${escape(invoice.number)} · ${money(invoice.total)} · <button class="btn bg" data-print="${escape(invoice.number)}">Imprimer / PDF</button></p>`).join('')||'<p>Aucune facture validée.</p>'}
+      ${current.invoices.map(invoice=>`<p>${escape(invoice.number)} · ${money(invoice.total)} · ${invoice.paid===invoice.total?'Payée':'Reste '+money(invoice.total-(invoice.paid||0))} · <button class="btn bg" data-print="${escape(invoice.number)}">Imprimer / PDF</button></p>`).join('')||'<p>Aucune facture validée.</p>'}
       <h3>Recettes encaissées</h3>
       ${(current.receipts||[]).map(row=>`<p>${escape(row.date)} · ${escape(row.activity)} · ${money(row.amount)} ${escape(row.invoice||'')}</p>`).join('')||'<p>Aucun encaissement saisi.</p>'}
       ${renderBank()}
@@ -166,7 +169,8 @@
       <label>Date <input name="date" type="date" value="${movement?.date||dateDefault()}" required ${movement?"readonly":""}></label>
       <label>Activité <select name="activity"><option>Esthétique</option><option>Administratif</option></select></label>
       <label>Montant (€) <input name="amount" type="number" min=".01" step=".01" value="${movement?movement.amount/100:""}" required ${movement?"readonly":""}></label>
-      <label>Référence de facture (facultative) <input name="invoice"></label>
+      <label>Référence de facture (facultative) <input name="invoice" placeholder="MIC-AAAA-NNNN"></label>
+      <label>Mois des prestations de cette facture <input type="month" name="invoiceMonth" value="${monthInput.value}"></label>
       <button class="btn bd">Enregistrer</button></form>`;
     editor.querySelector('form').onsubmit=event=>{
       event.preventDefault();
@@ -175,15 +179,27 @@
         status.textContent='Choisis une date dans le mois affiché.';
         return;
       }
-      const receipt={...fields,amount:Math.round(Number(fields.amount)*100)};
-      save(data=>{
+      const receipt={date:fields.date,activity:fields.activity,invoice:fields.invoice.trim().toUpperCase(),amount:Math.round(Number(fields.amount)*100)};
+      if(!Number.isSafeInteger(receipt.amount)||receipt.amount<=0) return;
+      if(receipt.invoice&&(!fields.invoiceMonth||receipt.activity!=='Administratif')){
+        status.textContent='Pour une facture LIMAGE CILS, choisis Administratif et le mois des prestations.';
+        return;
+      }
+      save((data,invoiceMonth)=>{
+        if(receipt.invoice){
+          const invoice=invoiceMonth.invoices.find(item=>item.number===receipt.invoice);
+          if(!invoice) throw new Error('Facture introuvable pour ce mois.');
+          const paid=(invoice.paid||0)+receipt.amount;
+          if(paid>invoice.total) throw new Error('Le paiement dépasse le solde de la facture.');
+          invoice.paid=paid;
+        }
         if(movement){
           const row=data.bank.find(item=>item.id===movement.id);
           if(!row||row.match) throw new Error('Cette opération est déjà rapprochée.');
           row.match='encaissement';
         }
         data.receipts.push({...receipt,bankId:movement?.id||''});
-      });
+      },receipt.invoice?getMonth(fields.invoiceMonth):undefined);
     };
   }
 
@@ -243,13 +259,17 @@
     const receipts=current.receipts;
     const totalActivity=activity=>receipts.filter(row=>row.activity===activity).reduce((sum,row)=>sum+row.amount,0);
     const estimate=key=>{
-      if(rates['esthetique'+key]===''||rates['admin'+key]==='') return 'Taux à renseigner';
-      return money(Math.round((totalActivity('Esthétique')*Number(rates['esthetique'+key])+totalActivity('Administratif')*Number(rates['admin'+key]))/100));
+      if(rates['esthetique'+key]===''||rates['admin'+key]==='') return null;
+      return Math.round((totalActivity('Esthétique')*Number(rates['esthetique'+key])+totalActivity('Administratif')*Number(rates['admin'+key]))/100);
     };
-    const settled=current.bank.filter(row=>row.match==='Urssaf').reduce((sum,row)=>sum-row.amount,0);
+    const settled=current.settlements||0;
+    const social=estimate('Social');
+    const tax=estimate('Tax');
+    const display=value=>value===null?'Taux à renseigner':money(value);
     return `<h3>Charges variables · estimations sur les recettes encaissées</h3>
-      <p>Cotisations Urssaf · ${estimate('Social')}</p><p>Impôt – versement libératoire · ${estimate('Tax')}</p>
-      <p>Prélèvements Urssaf rapprochés ce mois · ${money(settled)}</p>
+      <p>Cotisations Urssaf · ${display(social)}</p><p>Impôt – versement libératoire · ${display(tax)}</p>
+      <p>Prélèvements affectés à ce mois déclaré · ${money(settled)}</p>
+      ${social===null||tax===null?'':`<p>Provision restante · ${money(Math.max(0,social+tax-settled))}</p>`}
       <details><summary>Taux de la Micro</summary><form data-rates>
       ${[['esthetiqueSocial','Esthétique · Urssaf'],['esthetiqueTax','Esthétique · Impôt'],['adminSocial','Administratif · Urssaf'],['adminTax','Administratif · Impôt']].map(([key,label])=>`<p><label>${label} (%) <input name="${key}" type="number" min="0" max="100" step=".01" value="${escape(rates[key])}" required></label></p>`).join('')}
       <button class="btn bd">Enregistrer les taux</button></form></details>`;
@@ -259,15 +279,19 @@
     const editor=content.querySelector('[data-editor]');
     editor.innerHTML=`<form><h3>Classer ${escape(movement.label)}</h3><label>Catégorie
       <select name="kind"><option>Urssaf</option><option>Autre dépense</option></select></label>
+      <label>Mois déclaré pour ce prélèvement Urssaf <input name="period" type="month" value="${monthInput.value}" required></label>
       <button class="btn bd">Enregistrer</button></form>`;
     editor.querySelector('form').onsubmit=event=>{
       event.preventDefault();
-      const kind=new FormData(event.target).get('kind');
-      save(data=>{
+      const fields=new FormData(event.target);
+      const kind=fields.get('kind');
+      const period=fields.get('period');
+      save((data,declaration)=>{
         const row=data.bank.find(item=>item.id===movement.id);
         if(!row||row.match) throw new Error('Cette opération est déjà rapprochée.');
-        row.match=kind;
-      });
+        row.match=kind==='Urssaf'?'Urssaf · '+period:kind;
+        if(kind==='Urssaf') declaration.settlements=(declaration.settlements||0)-row.amount;
+      },kind==='Urssaf'?getMonth(period):undefined);
     };
     editor.scrollIntoView({block:'nearest'});
   }
