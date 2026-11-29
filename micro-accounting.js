@@ -119,12 +119,15 @@
         const sameMonth=relatedReference?.id===reference.id;
         const related=relatedReference&&!sameMonth?{...empty(),...(await transaction.get(relatedReference)).data()}:data;
         change(data,related);
-        transaction.set(reference,data);
-        if(relatedReference&&!sameMonth) transaction.set(relatedReference,related);
+        transaction.set(reference,emmaMicroFirestoreData(data));
+        if(relatedReference&&!sameMonth) transaction.set(relatedReference,emmaMicroFirestoreData(related));
       });
       if(request===revision){closeEditor();await refresh();}
     }catch(error){
-      if(request===revision) setStatus(error.message);
+      console.error(error);
+      if(request===revision) setStatus(error.code||error.message?.startsWith('Function Transaction.')
+        ?'Enregistrement impossible. Tes champs sont conservés, tu peux réessayer.'
+        :error.message);
     }finally{
       busy=false;
     }
@@ -335,12 +338,15 @@
         data.entries=data.entries.map(entry=>ids.has(entry.id)?{...entry,invoice:number}:entry);
         data.invoices.push({...draft,number,total:total(draft.lines),period:reference.id.slice(-7)});
         data[draft.kind==='rent'?'rentDraft':'draft']=null;
-        transaction.set(counter,{last});
-        transaction.set(reference,data);
+        transaction.set(counter,emmaMicroFirestoreData({last}));
+        transaction.set(reference,emmaMicroFirestoreData(data));
       });
       if(request===revision){closeEditor();await refresh();}
     }catch(error){
-      if(request===revision) setStatus(error.message);
+      console.error(error);
+      if(request===revision) setStatus(error.code||error.message?.startsWith('Function Transaction.')
+        ?'Enregistrement impossible. Tes champs sont conservés, tu peux réessayer.'
+        :error.message);
     }finally{
       busy=false;
     }
@@ -418,7 +424,7 @@
     if(!event.target.matches('[data-rates]')) return;
     event.preventDefault();
     try{
-      await settings().set(Object.fromEntries(new FormData(event.target)),{merge:true});
+      await settings().set(emmaMicroFirestoreData(Object.fromEntries(new FormData(event.target))),emmaMicroFirestoreData({merge:true}));
       await refresh();
     }catch(error){setStatus(error.message);}
   };

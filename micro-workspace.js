@@ -45,6 +45,9 @@
     window.parent.fermerComptaMicro?.();
     return;
   }
+  // Firestore is running in the parent window and checks object prototypes.
+  // The accounting documents contain only JSON data.
+  window.emmaMicroFirestoreData=value=>window.parent.JSON.parse(JSON.stringify(value));
   const allowed={
     modules:new Set(['comptabilite','agenda','boutique']),
     settings:new Set(['params']),
@@ -55,7 +58,13 @@
     collection(name){
       return {doc(id){
         if(!allowed[name]?.has(id)) throw new Error('Document inaccessible depuis Ma compta Micro.');
-        return owner.collection(name).doc('micro-'+id);
+        const reference=owner.collection(name).doc('micro-'+id);
+        return {
+          get:()=>reference.get(),
+          set:(data,options)=>options===undefined
+            ?reference.set(emmaMicroFirestoreData(data))
+            :reference.set(emmaMicroFirestoreData(data),emmaMicroFirestoreData(options))
+        };
       }};
     }
   };
