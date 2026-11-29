@@ -1,0 +1,793 @@
+(function mountMicroAccounting(){
+  'use strict';
+  if(document.body.dataset.emmaSpace==='limagecils') return;
+
+  const rentActivity='Sous-location';
+  const defaultRentReserve=12000;
+  const prices=[
+    {label:'Facturation administrative', unit:'h', price:45},
+    {label:'Dossier CPF', unit:'dossier', price:70},
+    {label:'Dossier PERSO', unit:'dossier', price:30},
+    {label:'Dossier CPF fait mais abandonné', unit:'dossier', price:45}
+  ];
+  const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+  })[char]);
+  const money=cents=>(cents/100).toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
+  const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
+  const total=lines=>lines.reduce((sum,line)=>sum+Math.round(line.quantity*line.price*100),0);
+  const empty=()=>({entries:[],draft:null,rentDraft:null,invoices:[],receipts:[],bank:[]});
+  if(!emmaMicroFrame) return;
+  const getMonth=month=>emmaMicroOwner.collection('modules').doc('microAccounting-'+month);
+  const settings=()=>emmaMicroOwner.collection('modules').doc('microAccountingSettings');
+  let issuerProfile={};
+  let rates={esthetiqueSocial:'',esthetiqueTax:'',adminSocial:'',adminTax:''};
+  const app=document.getElementById('app');
+  const panel=document.createElement('section');
+  panel.className='micro-billing';
+  panel.innerHTML=`<details><summary>Administratif et sous-location</summary>
+    <div class="micro-billing-toolbar">
+      <label>Mois <input type="month" class="fi"></label>
+      <div class="micro-billing-actions"><button class="btn bd" data-entry>+ Saisie administrative</button>
+      <button class="btn bg" data-receipt>Enregistrer un règlement</button></div>
+    </div>
+    <p class="micro-billing-status" role="status"></p><div data-content></div></details>`;
+  document.getElementById('view-caisse').querySelector('.sh').after(panel);
+
+  const content=panel.querySelector('[data-content]');
+  const status=panel.querySelector('[role=status]');
+  const dialog=document.createElement('dialog');
+  dialog.className='micro-dialog';
+  dialog.setAttribute('aria-labelledby','micro-dialog-title');
+  dialog.innerHTML='<header><h2 id="micro-dialog-title"></h2><button type="button" aria-label="Fermer">×</button></header><div data-editor></div><p class="micro-status" role="status"></p>';
+  document.body.append(dialog);
+  const editor=dialog.querySelector('[data-editor]');
+  const modalStatus=dialog.querySelector('[role=status]');
+  const style=document.createElement('style');
+  style.textContent=`
+    .micro-billing { margin:0 0 18px; border:1px solid #dfe2ee; border-radius:20px; background:#fffcffbd; box-shadow:0 8px 24px #3a4a6a0c; color:#27354a; }
+    .micro-billing summary { cursor:pointer; padding:14px 18px; font-weight:750; list-style:none; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+    .micro-billing summary::-webkit-details-marker { display:none; }
+    .micro-billing summary::after { content:'⌄'; color:#52688d; }
+    .micro-billing details[open] > summary { border-bottom:1px solid #e5e6f0; }
+    .micro-billing details[open] > summary::after { transform:rotate(180deg); }
+    .micro-billing-toolbar,.micro-billing [data-content] { padding:14px 18px; }
+    .micro-billing-toolbar,.micro-billing-actions,.micro-billing-heading { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+    .micro-billing-toolbar,.micro-billing-heading { justify-content:space-between; }
+    .micro-billing-toolbar label { display:flex; align-items:center; gap:8px; font-size:.85rem; color:#52627a; }
+    .micro-billing-toolbar input { width:auto; min-width:0; }
+    .micro-billing [data-content] { display:grid; gap:14px; padding-top:0; }
+    .micro-billing h3 { font-size:1rem; margin:0; }
+    .micro-billing-status { padding:0 18px 8px; color:#8a3255; font-size:.86rem; }
+    .micro-billing-status:empty { display:none; }
+    .micro-billing-summary { padding:8px 12px; border-radius:10px; background:#edf1fb; color:#355078; font-size:.83rem; }
+    .micro-billing-table { overflow:auto; border:1px solid #e5e6f0; border-radius:12px; background:#ffffffa8; }
+    .micro-billing-table table { width:100%; border-collapse:collapse; font-size:.86rem; }
+    .micro-billing-table th,.micro-billing-table td { text-align:left; padding:8px 10px; border-bottom:1px solid #eeeef5; }
+    .micro-billing-table th { background:#f2f4fa; color:#52627a; font-weight:650; }
+    .micro-billing-table tr:last-child td { border-bottom:0; }
+    .micro-billing-table [data-amount] { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+    .micro-billing-tag { display:inline-block; border-radius:20px; background:#faeedb; color:#744d17; padding:3px 8px; white-space:nowrap; font-size:.75rem; }
+    .micro-billing-tag.is-issued { background:#e9eef9; color:#3b5276; }
+    .micro-billing-foot { border-top:1px solid #e5e6f0; padding-top:12px; display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); }
+    .micro-billing-foot section { display:grid; align-content:start; gap:6px; }
+    .micro-billing-foot .btn { justify-self:start; }
+    .micro-billing-item { display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:.84rem; }
+    .micro-billing-empty { color:#5c6780; font-size:.84rem; }
+    .micro-dialog { width:min(32rem,calc(100% - 28px)); max-height:calc(100dvh - 32px); margin:auto; padding:0; border:1px solid #eadce5; border-radius:22px; background:#fffcfe; color:#2e2530; box-shadow:0 24px 80px #35243d40; }
+    .micro-dialog.micro-wide { width:min(53rem,calc(100% - 28px)); }
+    .micro-dialog::backdrop { background:#33253955; backdrop-filter:blur(3px); }
+    .micro-dialog > header { position:sticky; top:0; z-index:1; display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 20px; background:#fff8fc; border-bottom:1px solid #eadce5; }
+    .micro-dialog h2 { margin:0; font-size:1.15rem; }
+    .micro-dialog > header button { border:0; border-radius:50%; width:36px; height:36px; background:#f6eaf2; color:#543e53; cursor:pointer; font-size:1.4rem; }
+    .micro-dialog [data-editor] { padding:16px 20px 20px; }
+    .micro-dialog form { display:grid; gap:12px; }
+    .micro-dialog form p { margin:0; }
+    .micro-dialog form label { display:grid; gap:5px; min-width:0; font-size:.88rem; font-weight:600; }
+    .micro-dialog .micro-quantities { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; }
+    .micro-dialog .micro-quantities label { padding:10px; border-radius:12px; background:#faf1f7; }
+    .micro-dialog form input,.micro-dialog form select { box-sizing:border-box; width:100%; min-width:0; min-height:36px; padding:6px 8px; border:1px solid #e6d4e3; border-radius:8px; color:inherit; background:white; }
+    .micro-dialog form small { color:#6e5368; font-weight:400; }
+    .micro-dialog [data-lines] p { display:grid; grid-template-columns:2fr .75fr .85fr 1fr auto; gap:5px; margin-bottom:8px; }
+    .micro-dialog .micro-status { margin:0 20px 14px; color:#8a3255; }
+    .micro-dialog .micro-status:empty { display:none; }
+    @media(max-width:530px){ .micro-dialog [data-lines] p { grid-template-columns:repeat(3,minmax(0,1fr)); } .micro-dialog [data-lines] p input:first-child { grid-column:1/-1; } }
+  `;
+  document.head.append(style);
+  function setStatus(message){
+    status.textContent=message;
+    if(dialog.open) modalStatus.textContent=message;
+  }
+  function setEditor(title,html,wide=false){
+    dialog.classList.toggle('micro-wide',wide);
+    dialog.querySelector('h2').textContent=title;
+    editor.innerHTML=html;
+    modalStatus.textContent='';
+    if(!dialog.open) dialog.showModal();
+  }
+  function closeEditor(){
+    if(dialog.open) dialog.close();
+  }
+  dialog.querySelector('header button').onclick=closeEditor;
+  dialog.addEventListener('close',()=>{if(!dialog.open){editor.replaceChildren();modalStatus.textContent='';}});
+
+  const monthInput=panel.querySelector('input');
+  monthInput.value=today().slice(0,7);
+  const dateDefault=()=>today().startsWith(monthInput.value)?today():monthInput.value+'-01';
+  let current=null, busy=false, revision=0, showEntry=false;
+  panel.querySelector('details').ontoggle=()=>{
+    if(panel.querySelector('details').open&&!current) refresh();
+  };
+
+  async function refresh(){
+    const request=++revision;
+    current=null;
+    content.replaceChildren();
+    if(!userRef||!currentUser||!monthInput.value){
+      setStatus('Sélectionne un mois après connexion.');
+      return;
+    }
+    setStatus('Chargement…');
+    try{
+      const [snapshot,configuration]=await Promise.all([getMonth(monthInput.value).get(),settings().get()]);
+      if(request!==revision) return;
+      current={...empty(),...snapshot.data()};
+      issuerProfile=configuration.data()?.issuerProfile||{};
+      rates={esthetiqueSocial:'',esthetiqueTax:'',adminSocial:'',adminTax:'',...configuration.data()};
+      setStatus('');
+      render();
+      charges.innerHTML=renderCharges();
+      if(showEntry){showEntry=false;openEntry();}
+    }catch(error){
+      if(request===revision) setStatus('Chargement impossible. Sélectionne à nouveau le mois.');
+      console.error(error);
+    }
+  }
+
+  async function save(change, relatedReference){
+    if(busy||!current||!userRef) return;
+    const reference=getMonth(monthInput.value);
+    const request=revision;
+    busy=true;
+    setStatus('Enregistrement…');
+    try{
+      await db.runTransaction(async transaction=>{
+        const snapshot=await transaction.get(reference);
+        const data={...empty(),...snapshot.data()};
+        const sameMonth=relatedReference?.id===reference.id;
+        const related=relatedReference&&!sameMonth?{...empty(),...(await transaction.get(relatedReference)).data()}:data;
+        change(data,related);
+        transaction.set(reference,emmaMicroFirestoreData(data));
+        if(relatedReference&&!sameMonth) transaction.set(relatedReference,emmaMicroFirestoreData(related));
+      });
+      if(request===revision){closeEditor();await refresh();}
+    }catch(error){
+      console.error(error);
+      if(request===revision) setStatus(error.code||error.message?.startsWith('Function Transaction.')
+        ?'Enregistrement impossible. Tes champs sont conservés, tu peux réessayer.'
+        :error.message);
+    }finally{
+      busy=false;
+    }
+  }
+
+  function render(){
+    const pending=current.entries.filter(entry=>!entry.invoice);
+    const dateLabel=value=>new Date(value+'T12:00:00').toLocaleDateString('fr-FR');
+    const invoices=current.invoices.map(invoice=>`<div class="micro-billing-item">
+      <strong>${escape(invoice.customer||invoice.number)}</strong> · ${money(invoice.total)}
+      <span class="micro-billing-tag is-issued">${invoice.paid===invoice.total?'Payée':'Reste '+money(invoice.total-(invoice.paid||0))}</span>
+      <button class="btn bg bsm" data-print="${escape(invoice.number)}">Voir</button></div>`).join('');
+    const receipts=current.receipts.map(receipt=>`<div class="micro-billing-item">${escape(dateLabel(receipt.date))} · ${escape(receipt.activity)} · <strong>${money(receipt.amount)}</strong></div>`).join('');
+    const rows=current.entries.map(entry=>{
+      const service=prices[entry.type];
+      return `<tr><td>${escape(dateLabel(entry.date))}</td><td><strong>${escape(service?.label||'Administratif')}</strong></td>
+        <td>${entry.quantity} ${escape(service?.unit||'')} × ${money(entry.price*100)}</td>
+        <td data-amount>${money(total([entry]))}</td>
+        <td><span class="micro-billing-tag ${entry.invoice?'is-issued':''}">${entry.invoice?'Facturé':'À facturer'}</span></td>
+        <td>${entry.invoice?'':`<button class="btn bg bsm" data-edit="${escape(entry.id)}">Modifier</button> <button class="btn br bsm" data-delete-entry="${escape(entry.id)}">Supprimer</button>`}</td></tr>`;
+    }).join('');
+    content.innerHTML=`<div class="micro-billing-heading">
+      <h3>Suivi administratif</h3>
+      <div class="micro-billing-actions"><span class="micro-billing-summary">À facturer <strong>${money(total(pending))}</strong></span>
+      <button class="btn bg" data-draft ${pending.length||current.draft?'':'disabled'}>${current.draft?'Reprendre le brouillon':'Créer la facture du mois'}</button></div>
+      </div>
+      ${rows?`<div class="micro-billing-table"><table><thead><tr><th>Date</th><th>Prestation</th><th>Quantité et tarif</th><th data-amount>Montant</th><th>Statut</th><th aria-label="Actions"></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="micro-billing-empty">Aucune saisie administrative ce mois-ci.</p>'}
+      <div class="micro-billing-foot">
+        <section><h3>Sous-location</h3><button class="btn bg bsm" data-rent ${current.invoices.some(invoice=>invoice.kind==='rent')?'disabled':''}>${current.rentDraft?'Reprendre la facture':'Créer la facture de sous-location'}</button></section>
+        <section><h3>Factures du mois</h3>${invoices||'<p class="micro-billing-empty">Aucune facture validée.</p>'}</section>
+        <section><h3>Règlements du mois</h3>${receipts||'<p class="micro-billing-empty">Aucun règlement enregistré.</p>'}</section>
+      </div>`;
+  }
+
+  function openRentReserve(){
+    setEditor('Provision de sous-location',`<form>
+      <label>Montant à mettre de côté pour ${escape(monthInput.value)} (€)
+      <input name="reserve" type="number" inputmode="decimal" min="0" step=".01" required value="${(current.rentReserveCents??defaultRentReserve)/100}"></label>
+      <p>Cette estimation réduit uniquement le disponible de la sous-location après encaissement.</p>
+      <button class="btn bd">Enregistrer</button></form>`);
+    editor.querySelector('form').onsubmit=event=>{
+      event.preventDefault();
+      const cents=Math.round(event.target.elements.reserve.valueAsNumber*100);
+      if(!Number.isSafeInteger(cents)||cents<0) return;
+      save(data=>{data.rentReserveCents=cents;});
+    };
+  }
+
+  function removeEntry(data,id){
+    const target=data.entries.find(entry=>entry.id===id);
+    if(!target||target.invoice) throw new Error('Cette saisie n’est plus disponible à la suppression.');
+    data.entries=data.entries.filter(entry=>entry.id!==id);
+    if(!data.draft) return;
+    data.draft.lines=data.draft.lines.flatMap(line=>{
+      if(!line.ids?.includes(id)) return [line];
+      const ids=line.ids.filter(source=>source!==id);
+      if(!ids.length) return [];
+      const quantity=Math.round((line.quantity-target.quantity)*100)/100;
+      const remaining=data.entries.filter(entry=>ids.includes(entry.id));
+      return [{...line,ids,quantity:quantity>0?quantity:remaining.reduce((sum,entry)=>sum+entry.quantity,0)}];
+    });
+  }
+
+  function confirmRemoveEntry(id){
+    const entry=current.entries.find(row=>row.id===id&&!row.invoice);
+    if(!entry) return;
+    const label=prices[entry.type]?.label||'cette prestation';
+    const linked=current.draft?.lines.some(line=>line.ids?.includes(id));
+    setEditor('Supprimer la saisie',`<p>Supprimer ${escape(label)} · ${money(total([entry]))} ?</p>
+      ${linked?'<p>Le brouillon de facture sera ajusté.</p>':''}
+      <div class="micro-billing-actions" style="margin-top:12px"><button type="button" class="btn bg" data-cancel-delete>Annuler</button>
+      <button type="button" class="btn br" data-confirm-delete>Supprimer la ligne</button></div>`);
+    editor.querySelector('[data-cancel-delete]').onclick=closeEditor;
+    editor.querySelector('[data-confirm-delete]').onclick=()=>save(data=>removeEntry(data,id));
+  }
+
+  function openEntry(entry){
+    if(!current) return;
+    setEditor(entry?'Modifier la saisie':'Administratif',`<form>
+      <label>Date <input class="fi" name="date" type="date" value="${entry?.date||dateDefault()}" required></label>
+      <div class="micro-quantities">${prices.map((line,index)=>`<label>${line.label} <small>${money(line.price*100)} / ${line.unit}</small><input class="fi" name="quantity${index}" type="number" inputmode="${index?'numeric':'decimal'}" min="0" step="${index?'1':'0.01'}" value="${entry?.type===index?entry.quantity:''}" ${entry&&entry.type!==index?'disabled':''}></label>`).join('')}</div>
+      <button class="btn bd">Enregistrer</button></form>`);
+    editor.querySelector('form').onsubmit=event=>{
+      event.preventDefault();
+      const values=new FormData(event.target);
+      const date=values.get('date');
+      if(!date.startsWith(monthInput.value+'-')){
+        setStatus('Choisis une date dans le mois affiché.');
+        return;
+      }
+      const rows=prices.flatMap((line,type)=>{
+        const quantity=Number(values.get('quantity'+type));
+        return quantity>0?[{id:entry?.id||crypto.randomUUID(),date,type,quantity,price:line.price}]:[];
+      });
+      if(!rows.length){setStatus('Saisis au moins une quantité.');return;}
+      save(data=>{
+        if(entry&&!data.entries.some(row=>row.id===entry.id&&!row.invoice)){
+          throw new Error('Cette saisie a déjà été facturée.');
+        }
+        data.entries=data.entries.filter(row=>row.id!==entry?.id).concat(rows);
+      });
+    };
+  }
+
+  function openReceipt(movement){
+    if(!current) return;
+    setEditor('Enregistrer un règlement',`<form>
+      <label>Date <input name="date" type="date" value="${movement?.date||dateDefault()}" required ${movement?"readonly":""}></label>
+      <label>Activité <select name="activity"><option>Esthétique</option><option>Administratif</option><option>${rentActivity}</option></select></label>
+      <label>Montant (€) <input name="amount" type="number" min=".01" step=".01" value="${movement?movement.amount/100:""}" required ${movement?"readonly":""}></label>
+      <label>Référence de facture (facultative) <input name="invoice" placeholder="MIC-AAAA-NNNN"></label>
+      <label>Mois des prestations de cette facture <input type="month" name="invoiceMonth" value="${monthInput.value}"></label>
+      <button class="btn bd">Enregistrer</button></form>`);
+    editor.querySelector('form').onsubmit=event=>{
+      event.preventDefault();
+      const fields=Object.fromEntries(new FormData(event.target));
+      if(!fields.date.startsWith(monthInput.value+'-')){
+        setStatus('Choisis une date dans le mois affiché.');
+        return;
+      }
+      const receipt={date:fields.date,activity:fields.activity,invoice:fields.invoice.trim().toUpperCase(),amount:Math.round(Number(fields.amount)*100)};
+      if(!Number.isSafeInteger(receipt.amount)||receipt.amount<=0) return;
+      if(receipt.invoice&&!fields.invoiceMonth){
+        setStatus('Choisis le mois de la facture.');
+        return;
+      }
+      save((data,invoiceMonth)=>{
+        if(receipt.invoice){
+          const invoice=invoiceMonth.invoices.find(item=>item.number===receipt.invoice);
+          if(!invoice) throw new Error('Facture introuvable pour ce mois.');
+          if(receipt.activity!==(invoice.kind==='rent'?rentActivity:'Administratif')) throw new Error('Choisis la catégorie correspondant à la facture.');
+          const paid=(invoice.paid||0)+receipt.amount;
+          if(paid>invoice.total) throw new Error('Le paiement dépasse le solde de la facture.');
+          invoice.paid=paid;
+        }
+        if(movement){
+          const row=data.bank.find(item=>item.id===movement.id);
+          if(!row||row.match) throw new Error('Cette opération est déjà rapprochée.');
+          row.match='encaissement';
+        }
+        data.receipts.push({...receipt,bankId:movement?.id||''});
+      },receipt.invoice?getMonth(fields.invoiceMonth):undefined);
+    };
+  }
+
+  function applyBankInvoice(data,invoiceMonth,movement,number){
+    const invoice=invoiceMonth.invoices.find(item=>item.number===number);
+    if(!invoice) throw new Error('Cette facture est introuvable.');
+    if(data.receipts.some(receipt=>receipt.bankId===movement.id)) throw new Error('Ce virement est déjà lié.');
+    const activity=invoice.kind==='rent'?rentActivity:'Administratif';
+    const amount=Math.round(Number(movement.montant)*100);
+    if(amount<=0) throw new Error('Le virement doit être un crédit.');
+    const manual=data.receipts.filter(receipt=>!receipt.bankId&&receipt.invoice===number
+      &&receipt.date===movement.date&&receipt.amount===amount&&receipt.activity===activity);
+    if(manual.length>1) throw new Error('Plusieurs règlements manuels identiques existent. Vérifie la Caisse.');
+    if(manual.length) manual[0].bankId=movement.id;
+    else{
+      const paid=(invoice.paid||0)+amount;
+      if(paid>invoice.total) throw new Error('Le virement dépasse le solde de cette facture.');
+      invoice.paid=paid;
+      data.receipts.push({bankId:movement.id,date:movement.date,activity,amount,invoice:number});
+    }
+    return {number,activity,amount};
+  }
+
+  function openBankInvoice(movement){
+    const paymentMonth=movement.date.slice(0,7);
+    setEditor('Lier le virement à une facture',`<form>
+      <p><strong>${escape(movement.nom)}</strong> · ${escape(movement.date)} · ${money(Math.round(movement.montant*100))}</p>
+      <label>Mois de la facture <input type="month" name="month" value="${escape(paymentMonth)}" required></label>
+      <label>Facture <select name="invoice" required></select></label>
+      <button class="btn bd" disabled>Confirmer le rapprochement</button></form>`);
+    const form=editor.querySelector('form');
+    const select=form.elements.invoice;
+    const submit=form.querySelector('button');
+    let lookup=0;
+    async function loadInvoices(){
+      const request=++lookup;
+      const month=form.elements.month.value;
+      submit.disabled=true;
+      select.replaceChildren(new Option('Chargement…',''));
+      if(!month) return;
+      try{
+        const [invoiceDoc,paymentDoc]=await Promise.all([getMonth(month).get(),getMonth(paymentMonth).get()]);
+        if(request!==lookup||!form.isConnected) return;
+        const receipts=paymentDoc.data()?.receipts||[];
+        const amount=Math.round(movement.montant*100);
+        const invoices=(invoiceDoc.data()?.invoices||[]).filter(invoice=>invoice.total-(invoice.paid||0)>=amount
+          ||receipts.some(receipt=>!receipt.bankId&&receipt.invoice===invoice.number&&receipt.date===movement.date&&receipt.amount===amount));
+        select.replaceChildren(new Option(invoices.length?'Choisir la facture':'Aucune facture compatible',''));
+        for(const invoice of invoices) select.add(new Option(
+          invoice.number+' · '+invoice.customer+' · Reste '+money(invoice.total-(invoice.paid||0)),invoice.number));
+        submit.disabled=!invoices.length;
+      }catch(error){
+        console.error(error);
+        if(request===lookup&&form.isConnected) setStatus('Impossible de charger les factures.');
+      }
+    }
+    form.elements.month.onchange=loadInvoices;
+    loadInvoices();
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(busy||!select.value) return;
+      const number=select.value;
+      const invoicePeriod=form.elements.month.value;
+      const paymentRef=getMonth(paymentMonth);
+      const invoiceRef=getMonth(invoicePeriod);
+      const ledger=emmaMicroOwner.collection('modules').doc('micro-comptabilite');
+      const sameMonth=invoicePeriod===paymentMonth;
+      busy=submit.disabled=true;
+      setStatus('Rapprochement en cours…');
+      try{
+        const bank=await db.runTransaction(async transaction=>{
+          const [ledgerDoc,paymentDoc,invoiceDoc]=await Promise.all([
+            transaction.get(ledger),transaction.get(paymentRef),
+            sameMonth?Promise.resolve(null):transaction.get(invoiceRef)
+          ]);
+          const rows=JSON.parse(ledgerDoc.data()?.banque||'[]');
+          const row=rows.find(item=>item.id===movement.id);
+          if(!row||row.microInvoice||row.caisseIds?.length||row.date!==movement.date||row.montant!==movement.montant){
+            throw new Error('Le virement a changé ou est déjà rapproché.');
+          }
+          const paymentData={...empty(),...paymentDoc.data()};
+          const invoiceData=sameMonth?paymentData:{...empty(),...invoiceDoc.data()};
+          row.microInvoice=applyBankInvoice(paymentData,invoiceData,row,number);
+          row.ignorerRapprochement=true;
+          transaction.set(ledger,emmaMicroFirestoreData({banque:JSON.stringify(rows)}),emmaMicroFirestoreData({merge:true}));
+          transaction.set(paymentRef,emmaMicroFirestoreData(paymentData));
+          if(!sameMonth) transaction.set(invoiceRef,emmaMicroFirestoreData(invoiceData));
+          return rows;
+        });
+        DB.banque=bank;
+        closeEditor();
+        await refresh();
+        renderBanque();
+        toast('Virement rapproché');
+      }catch(error){
+        console.error(error);
+        if(form.isConnected) setStatus(error.code?'Rapprochement impossible. Réessaie.':error.message);
+      }finally{busy=submit.disabled=false;}
+    };
+  }
+
+  const originalBank=renderBanque;
+  renderBanque=function(){
+    const result=originalBank.apply(this,arguments);
+    const byId=new Map(DB.banque.map(row=>[String(row.id),row]));
+    for(const edit of document.querySelectorAll('#view-banque button[onclick^="editEntry"]')){
+      const id=edit.getAttribute('onclick').match(/^editEntry\('banque','([^']+)'\)/)?.[1];
+      const row=byId.get(id);
+      if(!row||row.montant<=0) continue;
+      const cell=edit.parentElement;
+      if(row.microInvoice){
+        const label=document.createElement('span');
+        label.className='micro-billing-tag is-issued';
+        label.textContent='Lié à '+row.microInvoice.number;
+        cell.replaceChildren(label);
+      }else if(!row.caisseIds?.length){
+        const button=document.createElement('button');
+        button.type='button';
+        button.className='btn bd bsm';
+        button.textContent='Lier une facture';
+        button.onclick=()=>openBankInvoice(row);
+        edit.before(button,' ');
+      }
+    }
+    return result;
+  };
+
+  const originalRecap=renderRecap;
+  renderRecap=function(){
+    const result=originalRecap.apply(this,arguments);
+    const linked=DB.banque.filter(row=>row.microInvoice);
+    const recap=document.getElementById('recapC');
+    for(const card of recap.querySelectorAll('.card')){
+      const header=card.querySelector('[onclick^="openSemaine"]');
+      const month=header?.getAttribute('onclick').match(/openSemaine\('([0-9-]+)'/)?.[1];
+      if(!month) continue;
+      const [year,index]=month.split('-').map(Number);
+      const weeks=semainesDuMois(year,index);
+      const tbody=card.querySelector('tbody');
+      const anchor=[...tbody.rows].find(row=>row.cells[0]?.textContent.includes('CA NET TOTAL'));
+      if(!anchor) continue;
+      const resultRow=[...tbody.rows].find(row=>row.cells[0]?.textContent.includes('RÉSULTAT NET'));
+      const addToTotals=(row,items)=>{
+        if(!row||row.cells.length!==weeks.length+2) return;
+        const buckets=weeks.map(week=>items.filter(item=>inSem(item.date,year,index,week.s,week.e)));
+        [...buckets,items].forEach((bucket,offset)=>{
+          const cell=row.cells[offset+1];
+          const previous=Number(cell.textContent.replace(/[^0-9,.-]/g,'').replace(',','.'));
+          const amount=bucket.reduce((sum,item)=>sum+item.microInvoice.amount,0)/100;
+          cell.textContent=fm(previous+amount,row===resultRow);
+        });
+      };
+      for(const activity of ['Administratif',rentActivity]){
+        const items=linked.filter(row=>row.microInvoice.activity===activity&&row.date.startsWith(month+'-'));
+        if(!items.length) continue;
+        if(activity==='Administratif') addToTotals(anchor,items);
+        addToTotals(resultRow,items);
+        const line=tbody.insertRow(anchor.sectionRowIndex);
+        line.insertCell().textContent=activity==='Administratif'?'Administratif encaissé':'Sous-location encaissée · hors CA';
+        const renderCell=(rows,withDetail)=>{
+          const cell=line.insertCell();
+          cell.style.textAlign='right';
+          cell.textContent=money(rows.reduce((sum,row)=>sum+row.microInvoice.amount,0));
+          if(withDetail&&rows.length){
+            const button=document.createElement('button');
+            button.type='button';
+            button.className='btn bg bsm';
+            button.textContent=cell.textContent;
+            button.onclick=()=>setEditor(activity+' · Règlements',rows.map(row=>`<p>${escape(row.date)} · ${escape(row.microInvoice.number)} · <strong>${money(row.microInvoice.amount)}</strong></p>`).join(''));
+            cell.replaceChildren(button);
+          }
+        };
+        for(const week of weeks) renderCell(items.filter(row=>inSem(row.date,year,index,week.s,week.e)),true);
+        renderCell(items,false);
+      }
+    }
+    return result;
+  };
+
+  function renderCharges(){
+    const receipts=current.receipts;
+    const nativeEsthetics=DB.caisse
+      .filter(row=>row.date?.startsWith(monthInput.value+'-')
+        &&(!row.typeCaisse||row.typeCaisse==='prestation')&&estLigneCaisseRapprochee(row))
+      .reduce((sum,row)=>sum+Math.round((Number(row.montant)||0)*100),0);
+    const totalActivity=activity=>receipts.filter(row=>row.activity===activity).reduce((sum,row)=>sum+row.amount,activity==='Esthétique'?nativeEsthetics:0);
+    const bases=[
+      {key:'esthetique',amount:totalActivity('Esthétique')},
+      {key:'admin',amount:totalActivity('Administratif')}
+    ];
+    const estimate=key=>{
+      const active=bases.filter(base=>base.amount!==0);
+      if(active.some(base=>rates[base.key+key]==='')) return null;
+      return Math.round(active.reduce((sum,base)=>sum+base.amount*Number(rates[base.key+key]),0)/100);
+    };
+    const settled=Math.max(current.settlements||0,Math.round(-100*DB.variables.filter(row=>row.mois===monthInput.value&&/urssaf/i.test(row.nom)).reduce((sum,row)=>sum+Math.min(0,Number(row.montant)||0),0)));
+    const social=estimate('Social');
+    const tax=estimate('Tax');
+    const display=value=>value===null?'Taux à renseigner':money(value);
+    const rentReserve=receipts.some(row=>row.activity===rentActivity&&row.amount>0)
+      ?current.rentReserveCents??defaultRentReserve:0;
+    const remaining=social===null||tax===null?null:Math.max(0,social+tax-settled)+rentReserve;
+    return `<h3>Provisions sur les recettes encaissées</h3>
+      <label>Mois <input type="month" data-charges-month value="${escape(monthInput.value)}"></label>
+      <p>Base du mois · Esthétique <strong>${money(bases[0].amount)}</strong> · Administratif <strong>${money(bases[1].amount)}</strong></p>
+      <p>Cotisations Urssaf · <strong>${display(social)}</strong></p>
+      <p>Impôt – versement libératoire · <strong>${display(tax)}</strong></p>
+      <p>Prélèvements affectés à ce mois déclaré · ${money(settled)}</p>
+      <p>Provision impôts et prélèvements sociaux · Sous-location <strong>${money(rentReserve)}</strong>
+        <button type="button" class="btn bg" data-rent-reserve>Modifier</button></p>
+      ${remaining===null?'':`<p><strong>Total des provisions restantes · ${money(remaining)}</strong></p>`}
+      <details ${Object.values(rates).some(rate=>rate==='')?'open':''}><summary>Taux de la Micro</summary><form data-rates>
+      ${[['esthetiqueSocial','Esthétique · Urssaf'],['esthetiqueTax','Esthétique · Impôt'],['adminSocial','Administratif · Urssaf'],['adminTax','Administratif · Impôt']].map(([key,label])=>`<p><label>${label} (%) <input name="${key}" type="number" min="0" max="100" step=".01" value="${escape(rates[key])}" required></label></p>`).join('')}
+      <button class="btn bd">Enregistrer les taux</button></form></details>`;
+  }
+
+  async function openDraft(kind='admin'){
+    const rent=kind==='rent';
+    const draftField=rent?'rentDraft':'draft';
+    if(!current) return;
+    const request=revision;
+    let seller={};
+    try{
+      if(!rent){
+        const settings=await db.collection('emmaFacturation').doc(currentUser.uid).collection('private').doc('settings').get();
+        seller=settings.data()?.seller||{};
+      }
+    }catch(error){console.error(error);}
+    if(request!==revision||!editor.isConnected) return;
+    const rows=current.entries.filter(entry=>!entry.invoice);
+    const draft=current[draftField]||{
+      id:crypto.randomUUID(),
+      lines:rent?[{label:'Sous-location d’une partie du local · '+monthInput.value,quantity:1,unit:'mois',price:500,ids:[]}]:prices.flatMap((line,type)=>{
+        const sources=rows.filter(entry=>entry.type===type);
+        return sources.length?[{...line,quantity:sources.reduce((sum,entry)=>sum+entry.quantity,0),ids:sources.map(entry=>entry.id)}]:[];
+      }),
+      issuer:issuerProfile.issuer||'',issuerAddress:issuerProfile.issuerAddress||'',issuerSiret:issuerProfile.issuerSiret||'',
+      customer:rent?'LE STUDIO DU SOURCILS':seller.sellerName||'LIMAGE CILS',
+      customerAddress:rent?'1055 chemin de la vallée, 13400 Aubagne':[seller.sellerAddress,seller.sellerCity].filter(Boolean).join(', '),
+      customerSiret:rent?'':seller.sellerSiret||'', date:today()
+    };
+    setEditor(rent?'Facture de sous-location':'Facture de sous-traitance',`<form>
+      ${[['issuer','Émettrice'],['issuerAddress','Adresse Micro'],['issuerSiret','SIRET Micro'],['customer','Cliente'],['customerAddress','Adresse cliente'],['customerSiret','SIRET cliente']].map(([key,label])=>`<p><label>${label} <input class="fi" name="${key}" value="${escape(draft[key]||issuerProfile[key])}" required></label></p>`).join('')}
+      <button type="button" class="btn bg" data-save-issuer>Mémoriser mes coordonnées Micro</button>
+      <label>Date de facture <input name="date" type="date" value="${escape(draft.date)}" required></label>
+      <label>Échéance <input name="due" type="date" value="${escape(draft.due||draft.date)}" required></label>
+      ${rent?' <p><label>Mention TVA applicable <input class="fi" name="vatNote" required></label></p>':''}
+      <div data-lines></div><p>Total <strong data-total></strong></p>
+      <button type="button" class="btn bg" data-add>Ajouter une ligne</button>
+      <button type="button" class="btn bg" data-preview-draft>Voir l’aperçu</button>
+      <button class="btn bg" name="action" value="draft" formnovalidate>Enregistrer le brouillon</button>
+      <button class="btn bd" name="action" value="issue">Valider la facture</button></form><div data-draft-preview hidden></div>`,true);
+    const form=editor.querySelector('form');
+    if(rent) form.elements.vatNote.value=draft.vatNote||'';
+    const container=form.querySelector('[data-lines]');
+    const getLines=()=>[...container.children].map(row=>{
+      const fields=row.querySelectorAll('input');
+      return {label:fields[0].value.trim(),quantity:fields[1].valueAsNumber||0,
+        unit:fields[2].value.trim(),price:fields[3].valueAsNumber||0,ids:JSON.parse(row.dataset.ids)};
+    });
+    const updateTotal=()=>{form.querySelector('[data-total]').textContent=money(total(getLines()));};
+    function addLine(line){
+      const row=document.createElement('p');
+      row.dataset.ids=JSON.stringify(line.ids||[]);
+      row.innerHTML=`<input class="fi" aria-label="Libellé" value="${escape(line.label)}" required>
+        <input class="fi" aria-label="Quantité" type="number" min=".01" step=".01" value="${escape(line.quantity)}" required>
+        <input class="fi" aria-label="Unité" value="${escape(line.unit)}" required>
+        <input class="fi" aria-label="Tarif en euros" type="number" min="0" step=".01" value="${escape(line.price)}" required>
+        <button type="button" class="btn bg">Retirer</button>`;
+      row.querySelector('button').onclick=()=>{ row.remove(); updateTotal(); };
+      container.append(row);
+      updateTotal();
+    }
+    draft.lines.forEach(addLine);
+    const saveIssuer=form.querySelector('[data-save-issuer]');
+    saveIssuer.onclick=async()=>{
+      const fields=new FormData(form);
+      const profile=Object.fromEntries(['issuer','issuerAddress','issuerSiret'].map(key=>[key,fields.get(key).trim()]));
+      profile.issuerSiret=profile.issuerSiret.replace(/\s/g,'');
+      if(!profile.issuer||(profile.issuerSiret&&!/^\d{14}$/.test(profile.issuerSiret))){
+        setStatus('Renseigne ton nom. Si tu ajoutes ton SIRET, il doit contenir 14 chiffres.');
+        return;
+      }
+      saveIssuer.disabled=true;
+      try{
+        await settings().set(emmaMicroFirestoreData({issuerProfile:profile}),emmaMicroFirestoreData({merge:true}));
+        issuerProfile=profile;
+        setStatus('Coordonnées mémorisées pour tes prochaines factures Micro.');
+      }catch(error){
+        console.error(error);
+        setStatus('Impossible de mémoriser tes coordonnées. Réessaie.');
+      }finally{saveIssuer.disabled=false;}
+    };
+    const draftPreview=editor.querySelector('[data-draft-preview]');
+    form.querySelector('[data-preview-draft]').onclick=()=>{
+      const lines=getLines();
+      const preview={...Object.fromEntries(new FormData(form)),kind,lines,period:monthInput.value,number:'BROUILLON',total:total(lines)};
+      draftPreview.innerHTML='<button type="button" class="btn bg" data-back-draft>Retour au brouillon</button>'+invoiceMarkup(preview);
+      form.hidden=true;
+      form.style.display='none';
+      draftPreview.hidden=false;
+      draftPreview.querySelector('[data-back-draft]').onclick=()=>{
+        draftPreview.hidden=true;
+        form.hidden=false;
+        form.style.display='';
+      };
+    };
+    form.oninput=updateTotal;
+    form.querySelector('[data-add]').onclick=()=>addLine({label:'',quantity:1,unit:'dossier',price:0});
+    form.onsubmit=event=>{
+      event.preventDefault();
+      const next={...Object.fromEntries(new FormData(form)),id:draft.id,kind,lines:getLines()};
+      const issue=event.submitter.value==='issue';
+      if(issue&&(!next.lines.length||total(next.lines)<=0||next.due<next.date||
+        ![next.issuerSiret,next.customerSiret].every(siret=>/^\d{14}$/.test(siret.replace(/\s/g,''))))) {
+        setStatus('Vérifie les lignes, les dates et les SIRET avant de valider.');
+        return;
+      }
+      if(issue) issueInvoice(next);
+      else save(data=>{data[draftField]=next;});
+    };
+  }
+
+  async function issueInvoice(draft){
+    if(busy||!current||!userRef) return;
+    const reference=getMonth(monthInput.value);
+    const year=draft.date.slice(0,4);
+    const counter=emmaMicroOwner.collection('modules').doc('microInvoiceCounter-'+year);
+    const ids=new Set(draft.lines.flatMap(line=>line.ids));
+    const original=new Map(current.entries.map(entry=>[entry.id,entry]));
+    const request=revision;
+    busy=true;
+    setStatus('Validation…');
+    try{
+      await db.runTransaction(async transaction=>{
+        const [snapshot,sequence]=await Promise.all([transaction.get(reference),transaction.get(counter)]);
+        const data={...empty(),...snapshot.data()};
+        if(data.invoices.some(invoice=>invoice.id===draft.id||(draft.kind==='rent'&&invoice.kind==='rent'))) throw new Error('Cette facture a déjà été validée.');
+        for(const id of ids){
+          const entry=data.entries.find(row=>row.id===id);
+          const previous=original.get(id);
+          if(!entry||entry.invoice||!previous||entry.quantity!==previous.quantity||entry.price!==previous.price||entry.date!==previous.date){
+            throw new Error('Une saisie a changé. Recharge le mois et vérifie le brouillon.');
+          }
+        }
+        const last=(sequence.data()?.last||0)+1;
+        const number='MIC-'+year+'-'+String(last).padStart(4,'0');
+        data.entries=data.entries.map(entry=>ids.has(entry.id)?{...entry,invoice:number}:entry);
+        data.invoices.push({...draft,number,total:total(draft.lines),period:reference.id.slice(-7)});
+        data[draft.kind==='rent'?'rentDraft':'draft']=null;
+        transaction.set(counter,emmaMicroFirestoreData({last}));
+        transaction.set(reference,emmaMicroFirestoreData(data));
+      });
+      if(request===revision){closeEditor();await refresh();}
+    }catch(error){
+      console.error(error);
+      if(request===revision) setStatus(error.code||error.message?.startsWith('Function Transaction.')
+        ?'Enregistrement impossible. Tes champs sont conservés, tu peux réessayer.'
+        :error.message);
+    }finally{
+      busy=false;
+    }
+  }
+
+  const invoiceStyle=`
+    .micro-invoice { box-sizing:border-box; max-width:800px; margin:auto; padding:clamp(14px,4vw,40px); background:#fff; color:#302738; font:14px/1.5 system-ui,sans-serif; border:1px solid #e9dce5; border-radius:16px; }
+    .micro-invoice .invoice-header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:end; gap:10px; border-bottom:3px solid #a66786; padding-bottom:12px; margin-bottom:18px; }
+    .micro-invoice h1 { margin:0; color:#58344e; font:32px/1.15 Georgia,serif; }
+    .micro-invoice p { margin:4px 0; }
+    .micro-invoice .invoice-parties { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); gap:10px; margin:18px 0; }
+    .micro-invoice .invoice-parties section,.micro-invoice .invoice-total { padding:12px; border:1px solid #e9dce5; border-radius:10px; background:#faf4f8; overflow-wrap:anywhere; }
+    .micro-invoice .invoice-party-label { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:#754761; }
+    .micro-invoice .invoice-table { overflow-x:auto; }
+    .micro-invoice table { width:100%; border-collapse:collapse; }
+    .micro-invoice th,.micro-invoice td { padding:8px 5px; border-bottom:1px solid #e9dce5; text-align:right; }
+    .micro-invoice th:first-child,.micro-invoice td:first-child { text-align:left; overflow-wrap:anywhere; }
+    .micro-invoice .invoice-total { width:fit-content; margin:16px 0 18px auto; display:flex; gap:20px; align-items:baseline; }
+    .micro-invoice .invoice-total strong { font-size:21px; }
+    .micro-invoice footer { font-size:11px; color:#5e5263; }
+    @media print { @page { size:A4; margin:15mm; } .micro-invoice { border:0; padding:0; max-width:none; } .micro-invoice tr,.micro-invoice .invoice-parties,.invoice-total { break-inside:avoid; } }
+  `;
+  style.textContent+=invoiceStyle;
+  function invoiceMarkup(invoice){
+    const rent=invoice.kind==='rent';
+    const date=value=>value?new Date(value+'T12:00:00').toLocaleDateString('fr-FR'):'—';
+    return `<article class="micro-invoice">
+      <div class="invoice-header"><div><h1>Facture</h1><p>${rent?'Sous-location':'Sous-traitance administrative'}</p></div>
+      <div><strong>${escape(invoice.number)}</strong><p>Émise le ${escape(date(invoice.date))}</p></div></div>
+      <p><strong>Période</strong> ${escape(invoice.period)}</p>
+      <div class="invoice-parties">
+      <section><div class="invoice-party-label">Émettrice</div><strong>${escape(invoice.issuer)} EI</strong><p>${escape(invoice.issuerAddress)}<br>SIRET ${escape(invoice.issuerSiret)}</p></section>
+      <section><div class="invoice-party-label">Facturée à</div><strong>${escape(invoice.customer)}</strong><p>${escape(invoice.customerAddress)}<br>SIRET ${escape(invoice.customerSiret)}</p></section></div>
+      <div class="invoice-table"><table><thead><tr><th>Désignation</th><th>Quantité</th><th>Tarif</th><th>Total</th></tr></thead><tbody>
+      ${invoice.lines.map(line=>`<tr><td>${escape(line.label)}</td><td>${line.quantity} ${escape(line.unit)}</td><td>${money(line.price*100)}</td><td>${money(total([line]))}</td></tr>`).join('')}</tbody></table></div>
+      <div class="invoice-total">Total à payer <strong>${money(invoice.total)}</strong></div>
+      <footer><p>${escape(rent?invoice.vatNote:'TVA non applicable, art. 293 B du CGI.')}</p>
+      <p>Échéance le ${escape(date(invoice.due))} · Paiement par virement · Escompte pour paiement anticipé : néant.</p>
+      <p>Pénalités de retard : taux de refinancement de la BCE majoré de 10 points. Indemnité forfaitaire pour frais de recouvrement : 40 €.</p></footer></article>`;
+  }
+
+  function previewInvoice(invoice){
+    const markup=invoiceMarkup(invoice);
+    setEditor('Aperçu de la facture',`<p><button type="button" class="btn bd" data-print-page>Imprimer / Enregistrer en PDF</button></p>${markup}`,true);
+    editor.querySelector('[data-print-page]').onclick=()=>{
+      const page=window.open('','_blank');
+      if(!page){setStatus('Autorise les fenêtres surgissantes pour imprimer.');return;}
+      page.opener=null;
+      page.document.title=invoice.number;
+      const sheet=page.document.createElement('style');
+      sheet.textContent=invoiceStyle;
+      page.document.head.append(sheet);
+      page.document.body.innerHTML=markup;
+      page.focus();
+      page.print();
+    };
+  }
+
+  monthInput.onchange=refresh;
+  panel.querySelector('[data-entry]').onclick=()=>openEntry();
+  panel.querySelector('[data-receipt]').onclick=()=>openReceipt();
+  const charges=document.createElement('section');
+  charges.style.cssText='display:grid;gap:8px;padding:16px;margin-bottom:16px;border:1px solid #dfe2ee;border-radius:16px;background:#fffcffbd';
+  const variablesView=document.getElementById('view-variables');
+  variablesView.querySelector('.ss').textContent='Redevance rapprochée en banque · Provisions calculées sur les encaissements';
+  variablesView.querySelector('.sh').after(charges);
+  const originalVariables=renderVariables;
+  renderVariables=function(){
+    const result=originalVariables.apply(this,arguments);
+    for(const row of variablesView.querySelectorAll('#variablesC tbody tr')){
+      if(/^TVA(?:\s|$)/i.test(row.cells[0]?.textContent.trim()||'')) row.remove();
+    }
+    return result;
+  };
+  const originalRender=renderOngletCompta;
+  renderOngletCompta=function(name=nomOngletComptaActif()){
+    const result=originalRender(name);
+    if(name==='variables'){
+      if(current) charges.innerHTML=renderCharges();
+      else refresh();
+    }
+    return result;
+  };
+  charges.onchange=event=>{
+    if(!event.target.matches('[data-charges-month]')||!event.target.value) return;
+    monthInput.value=event.target.value;
+    refresh();
+  };
+  charges.onclick=event=>{
+    if(event.target.closest('[data-rent-reserve]')&&current) openRentReserve();
+  };
+  charges.onsubmit=async event=>{
+    if(!event.target.matches('[data-rates]')) return;
+    event.preventDefault();
+    try{
+      await settings().set(emmaMicroFirestoreData(Object.fromEntries(new FormData(event.target))),emmaMicroFirestoreData({merge:true}));
+      await refresh();
+    }catch(error){setStatus(error.message);}
+  };
+  content.onclick=event=>{
+    const button=event.target.closest('button');
+    if(!button||!current) return;
+    if(button.dataset.deleteEntry) confirmRemoveEntry(button.dataset.deleteEntry);
+    if(button.dataset.edit) openEntry(current.entries.find(entry=>entry.id===button.dataset.edit));
+    if(button.hasAttribute('data-draft')) openDraft();
+    if(button.hasAttribute('data-rent')) openDraft('rent');
+    if(button.dataset.print) previewInvoice(current.invoices.find(invoice=>invoice.number===button.dataset.print));
+  };
+
+  for(const label of document.querySelectorAll('label.mini-action, #view-dashboard label')){
+    if(!label.textContent.includes('Importer Planity')) continue;
+    const button=document.createElement('button');
+    button.className='mini-action';
+    button.textContent='Administratif';
+    button.onclick=event=>{
+      event.stopPropagation();
+      goTab('caisse',app.querySelector(".tab[onclick*=caisse]"));
+      panel.querySelector('details').open=true;
+      if(current) openEntry();
+      else showEntry=true;
+    };
+    label.after(button);
+  }
+})();

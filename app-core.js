@@ -11,9 +11,12 @@ const firebaseConfig = {
   appId: "1:707692265678:web:6162eae186f40444d6d09f"
 };
 
+const emmaMicroFrame = window.parent && window.parent !== window
+  && new URLSearchParams(location.search).get('compta') === 'micro'
+  && typeof window.parent.emmaMicroSession === 'function';
 firebase.initializeApp(firebaseConfig);
-const auth = firebase.auth();
-const db = firebase.firestore();
+const auth = emmaMicroFrame ? window.parent.emmaMicroSession().auth : firebase.auth();
+const db = emmaMicroFrame ? window.parent.emmaMicroSession().db : firebase.firestore();
 const storage = firebase.storage();
 
 let emmaValidatedUid=null;
@@ -73,7 +76,7 @@ facturationAuth.onAuthStateChanged(async user => {
 // ═══════════════════════════════════════
 // AUTH
 // ═══════════════════════════════════════
-const emmaAuthStartup=auth.setPersistence(firebase.auth.Auth.Persistence.SESSION).then(()=>auth.signOut());
+const emmaAuthStartup=emmaMicroFrame?Promise.resolve():auth.setPersistence(firebase.auth.Auth.Persistence.SESSION).then(()=>auth.signOut());
 emmaAuthStartup.catch(error=>{console.error('Initialisation connexion EMMA',error);});
 function verrouillerSessionEmma(){
   emmaValidatedUid=null;emmaOpenedUid=null;currentUser=null;userRef=null;
@@ -155,7 +158,7 @@ async function appliquerSessionEmma(user){
     }
   }else verrouillerSessionEmma();
 }
-auth.onAuthStateChanged(user=>{appliquerSessionEmma(user).catch(error=>{console.error(error);verrouillerSessionEmma();document.getElementById('loginErr').textContent='Chargement impossible. Réessaie.';});});
+if(!emmaMicroFrame) auth.onAuthStateChanged(user=>{appliquerSessionEmma(user).catch(error=>{console.error(error);verrouillerSessionEmma();document.getElementById('loginErr').textContent='Chargement impossible. Réessaie.';});});
 window.addEventListener('storage',event=>{
   if(event.key!=='workspace_access_event')return;
   try{if(JSON.parse(event.newValue||'null')?.app==='limagecils')verrouillerSessionEmma();}catch{}
@@ -164,7 +167,7 @@ window.addEventListener('pagehide',verrouillerSessionEmma);
 window.addEventListener('pageshow',event=>{if(event.persisted){verrouillerSessionEmma();annoncerEspaceEmma();}});
 document.getElementById('apiKeyField').style.display='';
 document.getElementById('loginApiKey').value=localStorage.getItem('anthropic_key')||'';
-annoncerEspaceEmma();
+if(!emmaMicroFrame) annoncerEspaceEmma();
 
 // ═══════════════════════════════════════
 // DATA — Firebase Firestore
@@ -3075,6 +3078,7 @@ await userRef.collection('modules').doc('agenda').set({
     return false;
   }
   if(!userRef) return false;
+  if(emmaMicroFrame) return sauvegarderChampsComptabiliteEmma(Object.keys(DB));
 
   versionSauvegardeDemandee++;
   if(!sauvegardeEnCours){
@@ -3354,6 +3358,7 @@ async function saveParams(){
     // data/main reste intact et n'est plus écrit.
     await userRef.collection('settings').doc('params').set({
       ...PARAMS,
+      ...(emmaMicroFrame?{tva:0}:{}),
       updatedAt
     }, {merge:true});
 
@@ -3689,6 +3694,7 @@ function tvaCollectee(mois){
     .reduce((s,b)=>s+(b.montant/(1+PARAMS.tva)*PARAMS.tva),0);
 }
 function tvaDed(mois){
+  if(emmaMicroFrame) return 0;
   const viaFactures=DB_FACTURES.filter(f=>{
     const b=DB.banque.find(x=>x.id===f.operationBanqueId);
     return b&&inM(b.date,mois);
@@ -10068,7 +10074,7 @@ let agendaData=null;
 // Charger l'agenda sauvegardé si c'est aujourd'hui
 (()=>{
   try{
-    const saved=localStorage.getItem('agendaData');
+    const saved=localStorage.getItem(emmaMicroFrame?'agendaDataMicro':'agendaData');
     if(saved){
       const {date,rdvs}=JSON.parse(saved);
       const today=new Date().toISOString().split('T')[0];
@@ -10077,7 +10083,7 @@ let agendaData=null;
         // Render après que le DOM soit prêt
         window.addEventListener('load',()=>renderAgenda());
       }
-      else localStorage.removeItem('agendaData');
+      else localStorage.removeItem(emmaMicroFrame?'agendaDataMicro':'agendaData');
     }
   }catch(e){}
 })();
@@ -10155,7 +10161,7 @@ checkCorrespondancesPrestations();
 
 // Sauvegarder avec la date du jour
 const todaySave = new Date().toISOString().split('T')[0];
-localStorage.setItem('agendaData', JSON.stringify({
+localStorage.setItem(emmaMicroFrame?'agendaDataMicro':'agendaData', JSON.stringify({
     date: todaySave,
     rdvs: agendaData
 }));
@@ -12296,6 +12302,7 @@ async function delHumeurEntree(jour,idx){
 // NAVIGATION HUB / MODULES
 // ═══════════════════════════════════════
 function goHub(){
+  if(emmaMicroFrame){window.parent.fermerComptaMicro?.();return;}
   document.getElementById('hubPage').style.display='flex';
   document.getElementById('app').classList.remove('visible');
   ['facturation','facturation-perso','formations','banqueperso','maison','glow','lecture','journal'].forEach(m=>{
