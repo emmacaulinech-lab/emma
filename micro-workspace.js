@@ -79,6 +79,16 @@
   app.querySelector('.tab[onclick*="factures"]')?.remove();
   document.getElementById('loginPage').style.display='none';
 
+  const prestationEncaissee=row=>(!row.typeCaisse||row.typeCaisse==='prestation')
+    && row.horsRedevance!==true && row.montant>0
+    && (row.paye===true||row.rapprocheBanque===true
+      || (row.reglement==='ESP'&&row.depose===true)
+      || (row.reglement==='CHQ'&&row.chqDepose===true));
+  const ancienneRedevanceDeposee=redevDeposee;
+  redevDeposee=rows=>ancienneRedevanceDeposee(rows.filter(prestationEncaissee));
+  redevDue=rows=>rows.filter(prestationEncaissee)
+    .reduce((sum,row)=>sum+Number(row.montant),0)*PARAMS.redev;
+
   const fields=['caisse','banque','fixes','chargesLissees','semainesPerso','variables','prestations','salaires','salairePlan','conseilsFinanciersIgnores','apprentissageRapprochements'];
   (async()=>{
     const [ledger,parameters]=await Promise.all([
@@ -90,9 +100,11 @@
       if(value!=null) DB[field]=JSON.parse(value);
       else if(field!=='prestations'&&Array.isArray(DB[field])) DB[field]=[];
     }
-    PARAMS={...PARAMS,tauxSoc:0,redev:0,soldeInit:0,...parameters.data(),tva:0};
+    PARAMS={...PARAMS,tauxSoc:0,soldeInit:0,...parameters.data(),redev:0.10,tva:0};
     const vatField=document.getElementById('pTva');
     if(vatField) vatField.disabled=true;
+    const royaltyField=document.getElementById('pRedev');
+    if(royaltyField) royaltyField.disabled=true;
     chargementReussi=true;
     applyParamsToUI();
     app.classList.add('visible');
