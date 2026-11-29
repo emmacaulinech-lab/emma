@@ -311,6 +311,182 @@
     };
   }
 
+  function applyBankInvoice(data,invoiceMonth,movement,number){
+    const invoice=invoiceMonth.invoices.find(item=>item.number===number);
+    if(!invoice) throw new Error('Cette facture est introuvable.');
+    if(data.receipts.some(receipt=>receipt.bankId===movement.id)) throw new Error('Ce virement est déjà lié.');
+    const activity=invoice.kind==='rent'?rentActivity:'Administratif';
+    const amount=Math.round(Number(movement.montant)*100);
+    if(amount<=0) throw new Error('Le virement doit être un crédit.');
+    const manual=data.receipts.filter(receipt=>!receipt.bankId&&receipt.invoice===number
+      &&receipt.date===movement.date&&receipt.amount===amount&&receipt.activity===activity);
+    if(manual.length>1) throw new Error('Plusieurs règlements manuels identiques existent. Vérifie la Caisse.');
+    if(manual.length) manual[0].bankId=movement.id;
+    else{
+      const paid=(invoice.paid||0)+amount;
+      if(paid>invoice.total) throw new Error('Le virement dépasse le solde de cette facture.');
+      invoice.paid=paid;
+      data.receipts.push({bankId:movement.id,date:movement.date,activity,amount,invoice:number});
+    }
+    return {number,activity,amount};
+  }
+
+  function openBankInvoice(movement){
+    const paymentMonth=movement.date.slice(0,7);
+    setEditor('Lier le virement à une facture',`<form>
+      <p><strong>${escape(movement.nom)}</strong> · ${escape(movement.date)} · ${money(Math.round(movement.montant*100))}</p>
+      <label>Mois de la facture <input type="month" name="month" value="${escape(paymentMonth)}" required></label>
+      <label>Facture <select name="invoice" required></select></label>
+      <button class="btn bd" disabled>Confirmer le rapprochement</button></form>`);
+    const form=editor.querySelector('form');
+    const select=form.elements.invoice;
+    const submit=form.querySelector('button');
+    let lookup=0;
+    async function loadInvoices(){
+      const request=++lookup;
+      const month=form.elements.month.value;
+      submit.disabled=true;
+      select.replaceChildren(new Option('Chargement…',''));
+      if(!month) return;
+      try{
+        const [invoiceDoc,paymentDoc]=await Promise.all([getMonth(month).get(),getMonth(paymentMonth).get()]);
+        if(request!==lookup||!form.isConnected) return;
+        const receipts=paymentDoc.data()?.receipts||[];
+        const amount=Math.round(movement.montant*100);
+        const invoices=(invoiceDoc.data()?.invoices||[]).filter(invoice=>invoice.total-(invoice.paid||0)>=amount
+          ||receipts.some(receipt=>!receipt.bankId&&receipt.invoice===invoice.number&&receipt.date===movement.date&&receipt.amount===amount));
+        select.replaceChildren(new Option(invoices.length?'Choisir la facture':'Aucune facture compatible',''));
+        for(const invoice of invoices) select.add(new Option(
+          invoice.number+' · '+invoice.customer+' · Reste '+money(invoice.total-(invoice.paid||0)),invoice.number));
+        submit.disabled=!invoices.length;
+      }catch(error){
+        console.error(error);
+        if(request===lookup&&form.isConnected) setStatus('Impossible de charger les factures.');
+      }
+    }
+    form.elements.month.onchange=loadInvoices;
+    loadInvoices();
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(busy||!select.value) return;
+      const number=select.value;
+      const invoicePeriod=form.elements.month.value;
+      const paymentRef=getMonth(paymentMonth);
+      const invoiceRef=getMonth(invoicePeriod);
+      const ledger=emmaMicroOwner.collection('modules').doc('micro-comptabilite');
+      const sameMonth=invoicePeriod===paymentMonth;
+      busy=submit.disabled=true;
+      setStatus('Rapprochement en cours…');
+      try{
+        const bank=await db.runTransaction(async transaction=>{
+          const [ledgerDoc,paymentDoc,invoiceDoc]=await Promise.all([
+            transaction.get(ledger),transaction.get(paymentRef),
+            sameMonth?Promise.resolve(null):transaction.get(invoiceRef)
+          ]);
+          const rows=JSON.parse(ledgerDoc.data()?.banque||'[]');
+          const row=rows.find(item=>item.id===movement.id);
+          if(!row||row.microInvoice||row.caisseIds?.length||row.date!==movement.date||row.montant!==movement.montant){
+            throw new Error('Le virement a changé ou est déjà rapproché.');
+          }
+          const paymentData={...empty(),...paymentDoc.data()};
+          const invoiceData=sameMonth?paymentData:{...empty(),...invoiceDoc.data()};
+          row.microInvoice=applyBankInvoice(paymentData,invoiceData,row,number);
+          row.ignorerRapprochement=true;
+          transaction.set(ledger,emmaMicroFirestoreData({banque:JSON.stringify(rows)}),emmaMicroFirestoreData({merge:true}));
+          transaction.set(paymentRef,emmaMicroFirestoreData(paymentData));
+          if(!sameMonth) transaction.set(invoiceRef,emmaMicroFirestoreData(invoiceData));
+          return rows;
+        });
+        DB.banque=bank;
+        closeEditor();
+        await refresh();
+        renderBanque();
+        toast('Virement rapproché');
+      }catch(error){
+        console.error(error);
+        if(form.isConnected) setStatus(error.code?'Rapprochement impossible. Réessaie.':error.message);
+      }finally{busy=submit.disabled=false;}
+    };
+  }
+
+  const originalBank=renderBanque;
+  renderBanque=function(){
+    const result=originalBank.apply(this,arguments);
+    const byId=new Map(DB.banque.map(row=>[String(row.id),row]));
+    for(const edit of document.querySelectorAll('#view-banque button[onclick^="editEntry"]')){
+      const id=edit.getAttribute('onclick').match(/^editEntry\('banque','([^']+)'\)/)?.[1];
+      const row=byId.get(id);
+      if(!row||row.montant<=0) continue;
+      const cell=edit.parentElement;
+      if(row.microInvoice){
+        const label=document.createElement('span');
+        label.className='micro-billing-tag is-issued';
+        label.textContent='Lié à '+row.microInvoice.number;
+        cell.replaceChildren(label);
+      }else if(!row.caisseIds?.length){
+        const button=document.createElement('button');
+        button.type='button';
+        button.className='btn bd bsm';
+        button.textContent='Lier une facture';
+        button.onclick=()=>openBankInvoice(row);
+        edit.before(button,' ');
+      }
+    }
+    return result;
+  };
+
+  const originalRecap=renderRecap;
+  renderRecap=function(){
+    const result=originalRecap.apply(this,arguments);
+    const linked=DB.banque.filter(row=>row.microInvoice);
+    const recap=document.getElementById('recapC');
+    for(const card of recap.querySelectorAll('.card')){
+      const header=card.querySelector('[onclick^="openSemaine"]');
+      const month=header?.getAttribute('onclick').match(/openSemaine\('([0-9-]+)'/)?.[1];
+      if(!month) continue;
+      const [year,index]=month.split('-').map(Number);
+      const weeks=semainesDuMois(year,index);
+      const tbody=card.querySelector('tbody');
+      const anchor=[...tbody.rows].find(row=>row.cells[0]?.textContent.includes('CA NET TOTAL'));
+      if(!anchor) continue;
+      const resultRow=[...tbody.rows].find(row=>row.cells[0]?.textContent.includes('RÉSULTAT NET'));
+      const addToTotals=(row,items)=>{
+        if(!row||row.cells.length!==weeks.length+2) return;
+        const buckets=weeks.map(week=>items.filter(item=>inSem(item.date,year,index,week.s,week.e)));
+        [...buckets,items].forEach((bucket,offset)=>{
+          const cell=row.cells[offset+1];
+          const previous=Number(cell.textContent.replace(/[^0-9,.-]/g,'').replace(',','.'));
+          const amount=bucket.reduce((sum,item)=>sum+item.microInvoice.amount,0)/100;
+          cell.textContent=fm(previous+amount,row===resultRow);
+        });
+      };
+      for(const activity of ['Administratif',rentActivity]){
+        const items=linked.filter(row=>row.microInvoice.activity===activity&&row.date.startsWith(month+'-'));
+        if(!items.length) continue;
+        if(activity==='Administratif') addToTotals(anchor,items);
+        addToTotals(resultRow,items);
+        const line=tbody.insertRow(anchor.sectionRowIndex);
+        line.insertCell().textContent=activity==='Administratif'?'Administratif encaissé':'Sous-location encaissée · hors CA';
+        const renderCell=(rows,withDetail)=>{
+          const cell=line.insertCell();
+          cell.style.textAlign='right';
+          cell.textContent=money(rows.reduce((sum,row)=>sum+row.microInvoice.amount,0));
+          if(withDetail&&rows.length){
+            const button=document.createElement('button');
+            button.type='button';
+            button.className='btn bg bsm';
+            button.textContent=cell.textContent;
+            button.onclick=()=>setEditor(activity+' · Règlements',rows.map(row=>`<p>${escape(row.date)} · ${escape(row.microInvoice.number)} · <strong>${money(row.microInvoice.amount)}</strong></p>`).join(''));
+            cell.replaceChildren(button);
+          }
+        };
+        for(const week of weeks) renderCell(items.filter(row=>inSem(row.date,year,index,week.s,week.e)),true);
+        renderCell(items,false);
+      }
+    }
+    return result;
+  };
+
   function renderCharges(){
     const receipts=current.receipts;
     const nativeEsthetics=DB.caisse
