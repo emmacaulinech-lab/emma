@@ -24,9 +24,15 @@
   let rates={esthetiqueSocial:'',esthetiqueTax:'',adminSocial:'',adminTax:''};
   const app=document.getElementById('app');
   const panel=document.createElement('section');
-  panel.style.cssText='padding:16px';
-  panel.innerHTML='<details><summary>Administratif et sous-location</summary><label>Mois <input type="month" class="fi"></label> <button class="btn bg" data-entry>Administratif</button> <button class="btn bg" data-receipt>Enregistrer un règlement</button><p role="status"></p><div data-content></div></details>';
-  document.getElementById('view-caisse').prepend(panel);
+  panel.className='micro-billing';
+  panel.innerHTML=`<details><summary>Administratif et sous-location</summary>
+    <div class="micro-billing-toolbar">
+      <label>Mois <input type="month" class="fi"></label>
+      <div class="micro-billing-actions"><button class="btn bd" data-entry>+ Saisie administrative</button>
+      <button class="btn bg" data-receipt>Enregistrer un règlement</button></div>
+    </div>
+    <p class="micro-billing-status" role="status"></p><div data-content></div></details>`;
+  document.getElementById('view-caisse').querySelector('.sh').after(panel);
 
   const content=panel.querySelector('[data-content]');
   const status=panel.querySelector('[role=status]');
@@ -39,6 +45,35 @@
   const modalStatus=dialog.querySelector('[role=status]');
   const style=document.createElement('style');
   style.textContent=`
+    .micro-billing { margin:0 0 18px; border:1px solid #dfe2ee; border-radius:20px; background:#fffcffbd; box-shadow:0 8px 24px #3a4a6a0c; color:#27354a; }
+    .micro-billing summary { cursor:pointer; padding:14px 18px; font-weight:750; list-style:none; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+    .micro-billing summary::-webkit-details-marker { display:none; }
+    .micro-billing summary::after { content:'⌄'; color:#52688d; }
+    .micro-billing details[open] > summary { border-bottom:1px solid #e5e6f0; }
+    .micro-billing details[open] > summary::after { transform:rotate(180deg); }
+    .micro-billing-toolbar,.micro-billing [data-content] { padding:14px 18px; }
+    .micro-billing-toolbar,.micro-billing-actions,.micro-billing-heading { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+    .micro-billing-toolbar,.micro-billing-heading { justify-content:space-between; }
+    .micro-billing-toolbar label { display:flex; align-items:center; gap:8px; font-size:.85rem; color:#52627a; }
+    .micro-billing-toolbar input { width:auto; min-width:0; }
+    .micro-billing [data-content] { display:grid; gap:14px; padding-top:0; }
+    .micro-billing h3 { font-size:1rem; margin:0; }
+    .micro-billing-status { padding:0 18px 8px; color:#8a3255; font-size:.86rem; }
+    .micro-billing-status:empty { display:none; }
+    .micro-billing-summary { padding:8px 12px; border-radius:10px; background:#edf1fb; color:#355078; font-size:.83rem; }
+    .micro-billing-table { overflow:auto; border:1px solid #e5e6f0; border-radius:12px; background:#ffffffa8; }
+    .micro-billing-table table { width:100%; border-collapse:collapse; font-size:.86rem; }
+    .micro-billing-table th,.micro-billing-table td { text-align:left; padding:8px 10px; border-bottom:1px solid #eeeef5; }
+    .micro-billing-table th { background:#f2f4fa; color:#52627a; font-weight:650; }
+    .micro-billing-table tr:last-child td { border-bottom:0; }
+    .micro-billing-table [data-amount] { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+    .micro-billing-tag { display:inline-block; border-radius:20px; background:#faeedb; color:#744d17; padding:3px 8px; white-space:nowrap; font-size:.75rem; }
+    .micro-billing-tag.is-issued { background:#e9eef9; color:#3b5276; }
+    .micro-billing-foot { border-top:1px solid #e5e6f0; padding-top:12px; display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); }
+    .micro-billing-foot section { display:grid; align-content:start; gap:6px; }
+    .micro-billing-foot .btn { justify-self:start; }
+    .micro-billing-item { display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:.84rem; }
+    .micro-billing-empty { color:#5c6780; font-size:.84rem; }
     .micro-dialog { width:min(32rem,calc(100% - 28px)); max-height:calc(100dvh - 32px); margin:auto; padding:0; border:1px solid #eadce5; border-radius:22px; background:#fffcfe; color:#2e2530; box-shadow:0 24px 80px #35243d40; }
     .micro-dialog.micro-wide { width:min(53rem,calc(100% - 28px)); }
     .micro-dialog::backdrop { background:#33253955; backdrop-filter:blur(3px); }
@@ -138,16 +173,31 @@
 
   function render(){
     const pending=current.entries.filter(entry=>!entry.invoice);
-    content.innerHTML=`<h3>Caisse · Sous-traitance administrative</h3>
-      ${current.entries.map(entry=>`<p>${escape(entry.date)} · ${escape(prices[entry.type].label)} · ${entry.quantity} × ${money(entry.price*100)} · ${entry.invoice?escape(entry.invoice):'À facturer'} ${entry.invoice?'':`<button class="btn bg" data-edit="${escape(entry.id)}">Modifier</button>`}</p>`).join('')||'<p>Aucune saisie ce mois-ci.</p>'}
-      <button class="btn bd" data-draft ${pending.length||current.draft?'':'disabled'}>${current.draft?'Reprendre le brouillon':'Créer la facture du mois'}</button>
-      <h3>Sous-location</h3>
-      <button class="btn bd" data-rent ${current.invoices.some(invoice=>invoice.kind==='rent')?'disabled':''}>${current.rentDraft?'Reprendre la facture de sous-location':'Créer la facture de sous-location'}</button>
-      <h3>Factures du mois</h3>
-      ${current.invoices.map(invoice=>`<p>${escape(invoice.number)} · ${escape(invoice.customer)} · ${money(invoice.total)} · ${invoice.paid===invoice.total?'Payée':'Reste '+money(invoice.total-(invoice.paid||0))} · <button class="btn bg" data-print="${escape(invoice.number)}">Voir la facture</button></p>`).join('')||'<p>Aucune facture validée.</p>'}
-      <h3>Recettes encaissées</h3>
-      ${(current.receipts||[]).map(row=>`<p>${escape(row.date)} · ${escape(row.activity)} · ${money(row.amount)} ${escape(row.invoice||'')}</p>`).join('')||'<p>Aucun encaissement saisi.</p>'}
-      `;
+    const dateLabel=value=>new Date(value+'T12:00:00').toLocaleDateString('fr-FR');
+    const invoices=current.invoices.map(invoice=>`<div class="micro-billing-item">
+      <strong>${escape(invoice.customer||invoice.number)}</strong> · ${money(invoice.total)}
+      <span class="micro-billing-tag is-issued">${invoice.paid===invoice.total?'Payée':'Reste '+money(invoice.total-(invoice.paid||0))}</span>
+      <button class="btn bg bsm" data-print="${escape(invoice.number)}">Voir</button></div>`).join('');
+    const receipts=current.receipts.map(receipt=>`<div class="micro-billing-item">${escape(dateLabel(receipt.date))} · ${escape(receipt.activity)} · <strong>${money(receipt.amount)}</strong></div>`).join('');
+    const rows=current.entries.map(entry=>{
+      const service=prices[entry.type];
+      return `<tr><td>${escape(dateLabel(entry.date))}</td><td><strong>${escape(service?.label||'Administratif')}</strong></td>
+        <td>${entry.quantity} ${escape(service?.unit||'')} × ${money(entry.price*100)}</td>
+        <td data-amount>${money(total([entry]))}</td>
+        <td><span class="micro-billing-tag ${entry.invoice?'is-issued':''}">${entry.invoice?'Facturé':'À facturer'}</span></td>
+        <td>${entry.invoice?'':`<button class="btn bg bsm" data-edit="${escape(entry.id)}">Modifier</button>`}</td></tr>`;
+    }).join('');
+    content.innerHTML=`<div class="micro-billing-heading">
+      <h3>Suivi administratif</h3>
+      <div class="micro-billing-actions"><span class="micro-billing-summary">À facturer <strong>${money(total(pending))}</strong></span>
+      <button class="btn bg" data-draft ${pending.length||current.draft?'':'disabled'}>${current.draft?'Reprendre le brouillon':'Créer la facture du mois'}</button></div>
+      </div>
+      ${rows?`<div class="micro-billing-table"><table><thead><tr><th>Date</th><th>Prestation</th><th>Quantité et tarif</th><th data-amount>Montant</th><th>Statut</th><th aria-label="Actions"></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="micro-billing-empty">Aucune saisie administrative ce mois-ci.</p>'}
+      <div class="micro-billing-foot">
+        <section><h3>Sous-location</h3><button class="btn bg bsm" data-rent ${current.invoices.some(invoice=>invoice.kind==='rent')?'disabled':''}>${current.rentDraft?'Reprendre la facture':'Créer la facture de sous-location'}</button></section>
+        <section><h3>Factures du mois</h3>${invoices||'<p class="micro-billing-empty">Aucune facture validée.</p>'}</section>
+        <section><h3>Règlements du mois</h3>${receipts||'<p class="micro-billing-empty">Aucun règlement enregistré.</p>'}</section>
+      </div>`;
   }
 
   function openRentReserve(){
