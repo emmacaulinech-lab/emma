@@ -15,63 +15,25 @@
   const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
   const total=lines=>lines.reduce((sum,line)=>sum+Math.round(line.quantity*line.price*100),0);
   const empty=()=>({entries:[],draft:null,invoices:[],receipts:[],bank:[]});
-  const settings=()=>userRef.collection('modules').doc('microAccountingSettings');
+  if(!emmaMicroFrame) return;
+  const getMonth=month=>emmaMicroOwner.collection('modules').doc('microAccounting-'+month);
+  const settings=()=>emmaMicroOwner.collection('modules').doc('microAccountingSettings');
   let rates={esthetiqueSocial:'',esthetiqueTax:'',adminSocial:'',adminTax:''};
-  const getMonth=month=>userRef.collection('modules').doc('microAccounting-'+month);
   const app=document.getElementById('app');
-  const sasTabs=app.querySelector('.tabs');
-  const selector=document.createElement('nav');
-  selector.className='tabs';
-  selector.style.setProperty('position','relative','important');
-  selector.style.setProperty('top','auto','important');
-  selector.setAttribute('aria-label','Comptabilité');
-  selector.innerHTML='<button class="tab active" data-book="sas">SAS</button><button class="tab" data-book="micro">Micro</button>';
-  sasTabs.before(selector);
   const panel=document.createElement('section');
-  panel.hidden=true;
-  panel.style.cssText='max-width:1000px;margin:auto;padding:20px 20px 110px';
-  panel.innerHTML='<h2>Micro-entreprise</h2><label>Mois <input type="month" class="fi"></label> <button class="btn bg" data-entry>Administratif</button> <button class="btn bg" data-receipt>Encaissement</button><p role="status"></p><div data-content></div>';
-  sasTabs.after(panel);
+  panel.style.cssText='padding:16px';
+  panel.innerHTML='<details><summary>Administratif · Factures LIMAGE CILS</summary><label>Mois <input type="month" class="fi"></label> <button class="btn bg" data-entry>Administratif</button> <button class="btn bg" data-receipt>Encaissement administratif</button><p role="status"></p><div data-content></div></details>';
+  document.getElementById('view-caisse').prepend(panel);
 
   const content=panel.querySelector('[data-content]');
   const status=panel.querySelector('[role=status]');
   const monthInput=panel.querySelector('input');
   monthInput.value=today().slice(0,7);
   const dateDefault=()=>today().startsWith(monthInput.value)?today():monthInput.value+'-01';
-  let book='sas', previousTab, current=null, busy=false, revision=0, showEntry=false;
-  const originalTab=goTab;
-
-  function switchBook(next){
-    if(next===book) return;
-    book=next;
-    const micro=next==='micro';
-    for(const button of selector.querySelectorAll('button')) button.classList.toggle('active',button.dataset.book===next);
-    panel.hidden=!micro;
-    if(!micro) showEntry=false;
-    sasTabs.style.display=micro?'none':'';
-    if(micro){
-      previousTab=sasTabs.querySelector('.active');
-      for(const view of app.querySelectorAll(':scope > .view')) view.classList.remove('active');
-      refresh();
-    }else{
-      const tab=previousTab||sasTabs.querySelector('button');
-      tab.click();
-    }
-  }
-  selector.onclick=event=>{
-    if(event.target.dataset.book) switchBook(event.target.dataset.book);
+  let current=null, busy=false, revision=0, showEntry=false;
+  panel.querySelector('details').ontoggle=()=>{
+    if(panel.querySelector('details').open&&!current) refresh();
   };
-  goTab=function(name,button){
-    if(book==='micro') switchBook('sas');
-    const result=originalTab(name,button);
-    selector.querySelector('[data-book=sas]').classList.add('active');
-    return result;
-  };
-  auth.onAuthStateChanged(()=>{
-    revision++;
-    current=null;
-    switchBook('sas');
-  });
 
   async function refresh(){
     const request=++revision;
@@ -89,7 +51,8 @@
       rates={esthetiqueSocial:'',esthetiqueTax:'',adminSocial:'',adminTax:'',...configuration.data()};
       status.textContent='';
       render();
-      if(showEntry&&book==='micro'){showEntry=false;openEntry();}
+      charges.innerHTML=renderCharges();
+      if(showEntry){showEntry=false;openEntry();}
     }catch(error){
       if(request===revision) status.textContent='Chargement impossible. Sélectionne à nouveau le mois.';
       console.error(error);
@@ -129,8 +92,7 @@
       ${current.invoices.map(invoice=>`<p>${escape(invoice.number)} · ${money(invoice.total)} · ${invoice.paid===invoice.total?'Payée':'Reste '+money(invoice.total-(invoice.paid||0))} · <button class="btn bg" data-print="${escape(invoice.number)}">Imprimer / PDF</button></p>`).join('')||'<p>Aucune facture validée.</p>'}
       <h3>Recettes encaissées</h3>
       ${(current.receipts||[]).map(row=>`<p>${escape(row.date)} · ${escape(row.activity)} · ${money(row.amount)} ${escape(row.invoice||'')}</p>`).join('')||'<p>Aucun encaissement saisi.</p>'}
-      ${renderBank()}
-      ${renderCharges()}`;
+      `;
   }
 
   function openEntry(entry){
@@ -203,66 +165,17 @@
     };
   }
 
-  function renderBank(){
-    return `<h3>Banque Micro</h3><label>Importer un relevé CSV du mois <input type="file" accept=".csv,text/csv" data-bank-csv></label>
-      ${current.bank.map(row=>`<p>${escape(row.date)} · ${escape(row.label)} · ${money(row.amount)} ·
-        ${row.match?escape(row.match):`<button class="btn bg" data-bank-match="${escape(row.id)}">${row.amount>0?'Rapprocher l’encaissement':'Classer la dépense'}</button>`}</p>`).join('')}`;
-  }
-
-  async function importBank(file){
-    const request=revision;
-    try{
-      const lines=(await file.text()).trim().split(/\r?\n/);
-      if(request!==revision) return;
-      const separator=lines[0].includes(';')?';':',';
-      const parse=line=>{
-        const cells=[];
-        let buffer='',quoted=false;
-        for(let index=0;index<line.length;index++){
-          const char=line[index];
-          if(char==='"'){
-            if(quoted&&line[index+1]==='"'){buffer+='"';index++;}
-            else quoted=!quoted;
-          }else if(char===separator&&!quoted){cells.push(buffer.trim());buffer='';}
-          else buffer+=char;
-        }
-        return [...cells,buffer.trim()];
-      };
-      const headers=parse(lines.shift()).map(value=>value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,''));
-      const dateIndex=headers.findIndex(value=>value.includes('date'));
-      const labelIndex=headers.findIndex(value=>/libelle|label|operation|description/.test(value)&&!value.includes('date'));
-      const amountIndex=headers.findIndex(value=>/montant|amount/.test(value));
-      const debitIndex=headers.findIndex(value=>value.includes('debit'));
-      const creditIndex=headers.findIndex(value=>value.includes('credit'));
-      if(dateIndex<0||labelIndex<0||(amountIndex<0&&debitIndex<0&&creditIndex<0)) throw new Error('Colonnes CSV non reconnues.');
-      const cents=value=>Math.round(Number((value||'0').replace(/\s/g,'').replace(',','.'))*100);
-      const seen=new Map();
-      const rows=lines.filter(line=>line.trim()).map(line=>{
-        const cells=parse(line);
-        const date=(cells[dateIndex]||'').replace(/^(\d{1,2})[/.](\d{1,2})[/.](\d{4})$/,(match,day,month,year)=>year+'-'+month.padStart(2,'0')+'-'+day.padStart(2,'0'));
-        const label=cells[labelIndex];
-        const amount=amountIndex>=0?cents(cells[amountIndex]):cents(cells[creditIndex])-Math.abs(cents(cells[debitIndex]));
-        if(!date.startsWith(monthInput.value+'-')||!label||!Number.isSafeInteger(amount)||!amount) throw new Error('Vérifie le format du relevé et sélectionne le mois de toutes les opérations.');
-        const signature=JSON.stringify([date,label,amount]);
-        const position=(seen.get(signature)||0)+1;
-        seen.set(signature,position);
-        return {id:signature+':'+position,date,label,amount};
-      });
-      await save(data=>{
-        const known=new Set(data.bank.map(row=>row.id));
-        data.bank.push(...rows.filter(row=>!known.has(row.id)));
-      });
-    }catch(error){if(request===revision) status.textContent=error.message;}
-  }
-
   function renderCharges(){
     const receipts=current.receipts;
-    const totalActivity=activity=>receipts.filter(row=>row.activity===activity).reduce((sum,row)=>sum+row.amount,0);
+    const nativeEsthetics=DB.caisse
+      .filter(row=>row.date?.startsWith(monthInput.value+'-')&&estLigneCaisseRapprochee(row))
+      .reduce((sum,row)=>sum+Math.round((Number(row.montant)||0)*100),0);
+    const totalActivity=activity=>receipts.filter(row=>row.activity===activity).reduce((sum,row)=>sum+row.amount,activity==='Esthétique'?nativeEsthetics:0);
     const estimate=key=>{
       if(rates['esthetique'+key]===''||rates['admin'+key]==='') return null;
       return Math.round((totalActivity('Esthétique')*Number(rates['esthetique'+key])+totalActivity('Administratif')*Number(rates['admin'+key]))/100);
     };
-    const settled=current.settlements||0;
+    const settled=Math.max(current.settlements||0,Math.round(-100*DB.variables.filter(row=>row.mois===monthInput.value&&/urssaf/i.test(row.nom)).reduce((sum,row)=>sum+Math.min(0,Number(row.montant)||0),0)));
     const social=estimate('Social');
     const tax=estimate('Tax');
     const display=value=>value===null?'Taux à renseigner':money(value);
@@ -273,27 +186,6 @@
       <details><summary>Taux de la Micro</summary><form data-rates>
       ${[['esthetiqueSocial','Esthétique · Urssaf'],['esthetiqueTax','Esthétique · Impôt'],['adminSocial','Administratif · Urssaf'],['adminTax','Administratif · Impôt']].map(([key,label])=>`<p><label>${label} (%) <input name="${key}" type="number" min="0" max="100" step=".01" value="${escape(rates[key])}" required></label></p>`).join('')}
       <button class="btn bd">Enregistrer les taux</button></form></details>`;
-  }
-
-  function openExpense(movement){
-    const editor=content.querySelector('[data-editor]');
-    editor.innerHTML=`<form><h3>Classer ${escape(movement.label)}</h3><label>Catégorie
-      <select name="kind"><option>Urssaf</option><option>Autre dépense</option></select></label>
-      <label>Mois déclaré pour ce prélèvement Urssaf <input name="period" type="month" value="${monthInput.value}" required></label>
-      <button class="btn bd">Enregistrer</button></form>`;
-    editor.querySelector('form').onsubmit=event=>{
-      event.preventDefault();
-      const fields=new FormData(event.target);
-      const kind=fields.get('kind');
-      const period=fields.get('period');
-      save((data,declaration)=>{
-        const row=data.bank.find(item=>item.id===movement.id);
-        if(!row||row.match) throw new Error('Cette opération est déjà rapprochée.');
-        row.match=kind==='Urssaf'?'Urssaf · '+period:kind;
-        if(kind==='Urssaf') declaration.settlements=(declaration.settlements||0)-row.amount;
-      },kind==='Urssaf'?getMonth(period):undefined);
-    };
-    editor.scrollIntoView({block:'nearest'});
   }
 
   async function openDraft(){
@@ -367,7 +259,7 @@
     if(busy||!current||!userRef) return;
     const reference=getMonth(monthInput.value);
     const year=draft.date.slice(0,4);
-    const counter=userRef.collection('modules').doc('microInvoiceCounter-'+year);
+    const counter=emmaMicroOwner.collection('modules').doc('microInvoiceCounter-'+year);
     const ids=new Set(draft.lines.flatMap(line=>line.ids));
     const original=new Map(current.entries.map(entry=>[entry.id,entry]));
     const request=revision;
@@ -423,11 +315,19 @@
   monthInput.onchange=refresh;
   panel.querySelector('[data-entry]').onclick=()=>openEntry();
   panel.querySelector('[data-receipt]').onclick=()=>openReceipt();
-  content.onchange=event=>{
-    const file=event.target.matches('[data-bank-csv]')&&event.target.files[0];
-    if(file) importBank(file);
+  const charges=document.createElement('section');
+  charges.style.padding='16px';
+  document.getElementById('view-variables').prepend(charges);
+  const originalRender=renderOngletCompta;
+  renderOngletCompta=function(name=nomOngletComptaActif()){
+    const result=originalRender(name);
+    if(name==='variables'){
+      if(current) charges.innerHTML=renderCharges();
+      else refresh();
+    }
+    return result;
   };
-  content.onsubmit=async event=>{
+  charges.onsubmit=async event=>{
     if(!event.target.matches('[data-rates]')) return;
     event.preventDefault();
     try{
@@ -438,13 +338,6 @@
   content.onclick=event=>{
     const button=event.target.closest('button');
     if(!button||!current) return;
-    if(button.dataset.bankMatch){
-      const row=current.bank.find(item=>item.id===button.dataset.bankMatch);
-      if(row.amount>0){
-        openReceipt(row);
-        content.querySelector('[data-editor]').scrollIntoView({block:'nearest'});
-      }else openExpense(row);
-    }
     if(button.dataset.edit) openEntry(current.entries.find(entry=>entry.id===button.dataset.edit));
     if(button.hasAttribute('data-draft')) openDraft();
     if(button.dataset.print) printInvoice(current.invoices.find(invoice=>invoice.number===button.dataset.print));
@@ -457,8 +350,8 @@
     button.textContent='Administratif';
     button.onclick=event=>{
       event.stopPropagation();
-      goModule('compta');
-      switchBook('micro');
+      goTab('caisse',app.querySelector(".tab[onclick*=caisse]"));
+      panel.querySelector('details').open=true;
       if(current) openEntry();
       else showEntry=true;
     };
