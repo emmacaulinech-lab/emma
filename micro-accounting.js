@@ -139,29 +139,13 @@
     content.innerHTML=`<h3>Caisse · Sous-traitance administrative</h3>
       ${current.entries.map(entry=>`<p>${escape(entry.date)} · ${escape(prices[entry.type].label)} · ${entry.quantity} × ${money(entry.price*100)} · ${entry.invoice?escape(entry.invoice):'À facturer'} ${entry.invoice?'':`<button class="btn bg" data-edit="${escape(entry.id)}">Modifier</button>`}</p>`).join('')||'<p>Aucune saisie ce mois-ci.</p>'}
       <button class="btn bd" data-draft ${pending.length||current.draft?'':'disabled'}>${current.draft?'Reprendre le brouillon':'Créer la facture du mois'}</button>
-      ${renderRentSummary()}
+      <h3>Sous-location</h3>
       <button class="btn bd" data-rent ${current.invoices.some(invoice=>invoice.kind==='rent')?'disabled':''}>${current.rentDraft?'Reprendre la facture de sous-location':'Créer la facture de sous-location'}</button>
       <h3>Factures du mois</h3>
       ${current.invoices.map(invoice=>`<p>${escape(invoice.number)} · ${escape(invoice.customer)} · ${money(invoice.total)} · ${invoice.paid===invoice.total?'Payée':'Reste '+money(invoice.total-(invoice.paid||0))} · <button class="btn bg" data-print="${escape(invoice.number)}">Voir la facture</button></p>`).join('')||'<p>Aucune facture validée.</p>'}
       <h3>Recettes encaissées</h3>
       ${(current.receipts||[]).map(row=>`<p>${escape(row.date)} · ${escape(row.activity)} · ${money(row.amount)} ${escape(row.invoice||'')}</p>`).join('')||'<p>Aucun encaissement saisi.</p>'}
       `;
-  }
-
-  function renderRentSummary(){
-    const received=current.receipts.filter(row=>row.activity===rentActivity).reduce((sum,row)=>sum+row.amount,0);
-    const estimate=current.rentReserveCents??defaultRentReserve;
-    const reserved=received>0?estimate:0;
-    return `<section aria-labelledby="micro-rent-title" style="margin:16px 0;padding:14px;border:1px solid #eadce5;border-radius:12px;background:#fff8fc">
-      <h3 id="micro-rent-title">Sous-location</h3>
-      <table style="width:100%;margin:8px 0;text-align:left"><tbody>
-      <tr><th scope="row">Loyer encaissé</th><td style="text-align:right">${money(received)}</td></tr>
-      <tr><th scope="row">Provision impôts et prélèvements sociaux</th><td style="text-align:right">${money(reserved)}</td></tr>
-      <tr><th scope="row">Disponible après provision</th><td style="text-align:right"><strong>${money(received-reserved)}</strong></td></tr>
-      </tbody></table>
-      <p>Estimation mensuelle ${money(estimate)} · Hors chiffre d’affaires Urssaf</p>
-      <button type="button" class="btn bg" data-rent-reserve>Modifier la provision du mois</button>
-      </section>`;
   }
 
   function openRentReserve(){
@@ -261,10 +245,16 @@
     const social=estimate('Social');
     const tax=estimate('Tax');
     const display=value=>value===null?'Taux à renseigner':money(value);
+    const rentReserve=receipts.some(row=>row.activity===rentActivity&&row.amount>0)
+      ?current.rentReserveCents??defaultRentReserve:0;
+    const remaining=social===null||tax===null?null:Math.max(0,social+tax-settled)+rentReserve;
     return `<h3>Charges variables · estimations sur les recettes encaissées</h3>
+      <label>Mois <input type="month" data-charges-month value="${escape(monthInput.value)}"></label>
       <p>Cotisations Urssaf · ${display(social)}</p><p>Impôt – versement libératoire · ${display(tax)}</p>
       <p>Prélèvements affectés à ce mois déclaré · ${money(settled)}</p>
-      ${social===null||tax===null?'':`<p>Provision restante · ${money(Math.max(0,social+tax-settled))}</p>`}
+      <p>Provision impôts et prélèvements sociaux · Sous-location <strong>${money(rentReserve)}</strong>
+        <button type="button" class="btn bg" data-rent-reserve>Modifier</button></p>
+      ${remaining===null?'':`<p><strong>Total des provisions restantes · ${money(remaining)}</strong></p>`}
       <details><summary>Taux de la Micro</summary><form data-rates>
       ${[['esthetiqueSocial','Esthétique · Urssaf'],['esthetiqueTax','Esthétique · Impôt'],['adminSocial','Administratif · Urssaf'],['adminTax','Administratif · Impôt']].map(([key,label])=>`<p><label>${label} (%) <input name="${key}" type="number" min="0" max="100" step=".01" value="${escape(rates[key])}" required></label></p>`).join('')}
       <button class="btn bd">Enregistrer les taux</button></form></details>`;
@@ -451,6 +441,14 @@
     }
     return result;
   };
+  charges.onchange=event=>{
+    if(!event.target.matches('[data-charges-month]')||!event.target.value) return;
+    monthInput.value=event.target.value;
+    refresh();
+  };
+  charges.onclick=event=>{
+    if(event.target.closest('[data-rent-reserve]')&&current) openRentReserve();
+  };
   charges.onsubmit=async event=>{
     if(!event.target.matches('[data-rates]')) return;
     event.preventDefault();
@@ -465,7 +463,6 @@
     if(button.dataset.edit) openEntry(current.entries.find(entry=>entry.id===button.dataset.edit));
     if(button.hasAttribute('data-draft')) openDraft();
     if(button.hasAttribute('data-rent')) openDraft('rent');
-    if(button.hasAttribute('data-rent-reserve')) openRentReserve();
     if(button.dataset.print) previewInvoice(current.invoices.find(invoice=>invoice.number===button.dataset.print));
   };
 
