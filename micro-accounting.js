@@ -185,7 +185,7 @@
         <td>${entry.quantity} ${escape(service?.unit||'')} × ${money(entry.price*100)}</td>
         <td data-amount>${money(total([entry]))}</td>
         <td><span class="micro-billing-tag ${entry.invoice?'is-issued':''}">${entry.invoice?'Facturé':'À facturer'}</span></td>
-        <td>${entry.invoice?'':`<button class="btn bg bsm" data-edit="${escape(entry.id)}">Modifier</button>`}</td></tr>`;
+        <td>${entry.invoice?'':`<button class="btn bg bsm" data-edit="${escape(entry.id)}">Modifier</button> <button class="btn br bsm" data-delete-entry="${escape(entry.id)}">Supprimer</button>`}</td></tr>`;
     }).join('');
     content.innerHTML=`<div class="micro-billing-heading">
       <h3>Suivi administratif</h3>
@@ -212,6 +212,34 @@
       if(!Number.isSafeInteger(cents)||cents<0) return;
       save(data=>{data.rentReserveCents=cents;});
     };
+  }
+
+  function removeEntry(data,id){
+    const target=data.entries.find(entry=>entry.id===id);
+    if(!target||target.invoice) throw new Error('Cette saisie n’est plus disponible à la suppression.');
+    data.entries=data.entries.filter(entry=>entry.id!==id);
+    if(!data.draft) return;
+    data.draft.lines=data.draft.lines.flatMap(line=>{
+      if(!line.ids?.includes(id)) return [line];
+      const ids=line.ids.filter(source=>source!==id);
+      if(!ids.length) return [];
+      const quantity=Math.round((line.quantity-target.quantity)*100)/100;
+      const remaining=data.entries.filter(entry=>ids.includes(entry.id));
+      return [{...line,ids,quantity:quantity>0?quantity:remaining.reduce((sum,entry)=>sum+entry.quantity,0)}];
+    });
+  }
+
+  function confirmRemoveEntry(id){
+    const entry=current.entries.find(row=>row.id===id&&!row.invoice);
+    if(!entry) return;
+    const label=prices[entry.type]?.label||'cette prestation';
+    const linked=current.draft?.lines.some(line=>line.ids?.includes(id));
+    setEditor('Supprimer la saisie',`<p>Supprimer ${escape(label)} · ${money(total([entry]))} ?</p>
+      ${linked?'<p>Le brouillon de facture sera ajusté.</p>':''}
+      <div class="micro-billing-actions" style="margin-top:12px"><button type="button" class="btn bg" data-cancel-delete>Annuler</button>
+      <button type="button" class="btn br" data-confirm-delete>Supprimer la ligne</button></div>`);
+    editor.querySelector('[data-cancel-delete]').onclick=closeEditor;
+    editor.querySelector('[data-confirm-delete]').onclick=()=>save(data=>removeEntry(data,id));
   }
 
   function openEntry(entry){
@@ -565,6 +593,7 @@
   content.onclick=event=>{
     const button=event.target.closest('button');
     if(!button||!current) return;
+    if(button.dataset.deleteEntry) confirmRemoveEntry(button.dataset.deleteEntry);
     if(button.dataset.edit) openEntry(current.entries.find(entry=>entry.id===button.dataset.edit));
     if(button.hasAttribute('data-draft')) openDraft();
     if(button.hasAttribute('data-rent')) openDraft('rent');
