@@ -286,12 +286,18 @@
   function renderCharges(){
     const receipts=current.receipts;
     const nativeEsthetics=DB.caisse
-      .filter(row=>row.date?.startsWith(monthInput.value+'-')&&estLigneCaisseRapprochee(row))
+      .filter(row=>row.date?.startsWith(monthInput.value+'-')
+        &&(!row.typeCaisse||row.typeCaisse==='prestation')&&estLigneCaisseRapprochee(row))
       .reduce((sum,row)=>sum+Math.round((Number(row.montant)||0)*100),0);
     const totalActivity=activity=>receipts.filter(row=>row.activity===activity).reduce((sum,row)=>sum+row.amount,activity==='Esthétique'?nativeEsthetics:0);
+    const bases=[
+      {key:'esthetique',amount:totalActivity('Esthétique')},
+      {key:'admin',amount:totalActivity('Administratif')}
+    ];
     const estimate=key=>{
-      if(rates['esthetique'+key]===''||rates['admin'+key]==='') return null;
-      return Math.round((totalActivity('Esthétique')*Number(rates['esthetique'+key])+totalActivity('Administratif')*Number(rates['admin'+key]))/100);
+      const active=bases.filter(base=>base.amount!==0);
+      if(active.some(base=>rates[base.key+key]==='')) return null;
+      return Math.round(active.reduce((sum,base)=>sum+base.amount*Number(rates[base.key+key]),0)/100);
     };
     const settled=Math.max(current.settlements||0,Math.round(-100*DB.variables.filter(row=>row.mois===monthInput.value&&/urssaf/i.test(row.nom)).reduce((sum,row)=>sum+Math.min(0,Number(row.montant)||0),0)));
     const social=estimate('Social');
@@ -300,14 +306,16 @@
     const rentReserve=receipts.some(row=>row.activity===rentActivity&&row.amount>0)
       ?current.rentReserveCents??defaultRentReserve:0;
     const remaining=social===null||tax===null?null:Math.max(0,social+tax-settled)+rentReserve;
-    return `<h3>Charges variables · estimations sur les recettes encaissées</h3>
+    return `<h3>Provisions sur les recettes encaissées</h3>
       <label>Mois <input type="month" data-charges-month value="${escape(monthInput.value)}"></label>
-      <p>Cotisations Urssaf · ${display(social)}</p><p>Impôt – versement libératoire · ${display(tax)}</p>
+      <p>Base du mois · Esthétique <strong>${money(bases[0].amount)}</strong> · Administratif <strong>${money(bases[1].amount)}</strong></p>
+      <p>Cotisations Urssaf · <strong>${display(social)}</strong></p>
+      <p>Impôt – versement libératoire · <strong>${display(tax)}</strong></p>
       <p>Prélèvements affectés à ce mois déclaré · ${money(settled)}</p>
       <p>Provision impôts et prélèvements sociaux · Sous-location <strong>${money(rentReserve)}</strong>
         <button type="button" class="btn bg" data-rent-reserve>Modifier</button></p>
       ${remaining===null?'':`<p><strong>Total des provisions restantes · ${money(remaining)}</strong></p>`}
-      <details><summary>Taux de la Micro</summary><form data-rates>
+      <details ${Object.values(rates).some(rate=>rate==='')?'open':''}><summary>Taux de la Micro</summary><form data-rates>
       ${[['esthetiqueSocial','Esthétique · Urssaf'],['esthetiqueTax','Esthétique · Impôt'],['adminSocial','Administratif · Urssaf'],['adminTax','Administratif · Impôt']].map(([key,label])=>`<p><label>${label} (%) <input name="${key}" type="number" min="0" max="100" step=".01" value="${escape(rates[key])}" required></label></p>`).join('')}
       <button class="btn bd">Enregistrer les taux</button></form></details>`;
   }
@@ -517,8 +525,18 @@
   panel.querySelector('[data-entry]').onclick=()=>openEntry();
   panel.querySelector('[data-receipt]').onclick=()=>openReceipt();
   const charges=document.createElement('section');
-  charges.style.padding='16px';
-  document.getElementById('view-variables').prepend(charges);
+  charges.style.cssText='display:grid;gap:8px;padding:16px;margin-bottom:16px;border:1px solid #dfe2ee;border-radius:16px;background:#fffcffbd';
+  const variablesView=document.getElementById('view-variables');
+  variablesView.querySelector('.ss').textContent='Redevance rapprochée en banque · Provisions calculées sur les encaissements';
+  variablesView.querySelector('.sh').after(charges);
+  const originalVariables=renderVariables;
+  renderVariables=function(){
+    const result=originalVariables.apply(this,arguments);
+    for(const row of variablesView.querySelectorAll('#variablesC tbody tr')){
+      if(/^TVA(?:\s|$)/i.test(row.cells[0]?.textContent.trim()||'')) row.remove();
+    }
+    return result;
+  };
   const originalRender=renderOngletCompta;
   renderOngletCompta=function(name=nomOngletComptaActif()){
     const result=originalRender(name);
