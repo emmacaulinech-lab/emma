@@ -275,27 +275,47 @@
   }
 
   const productLinkField=(label,value='')=>field(label,'link','url',value)+
-    '<button type="button" data-read-link>Récupérer la fiche</button><p data-link-status role="status"></p><img data-link-photo alt="Aperçu du produit" referrerpolicy="no-referrer" hidden style="width:110px;aspect-ratio:1;object-fit:contain;border-radius:10px">';
+    '<button type="button" data-read-link>Récupérer la fiche</button><p data-link-status role="status"></p><fieldset data-link-gallery hidden style="border:0"><legend>Choisir la photo</legend><div data-link-choices style="display:flex;gap:8px;flex-wrap:wrap"></div></fieldset>';
   function bindProductLink(node,initialImage=''){
     const input=node.elements.link;
     const trigger=node.querySelector('[data-read-link]');
     const message=node.querySelector('[data-link-status]');
-    const photo=node.querySelector('[data-link-photo]');
+    const gallery=node.querySelector('[data-link-gallery]');
+    const choices=node.querySelector('[data-link-choices]');
     const hidden=document.createElement('input');
     hidden.type='hidden';
     hidden.name='imageUrl';
     node.append(hidden);
-    const showImage=value=>{
-      hidden.value=url(value);
-      photo.hidden=!hidden.value;
-      if(hidden.value) photo.src=hidden.value;
-      else photo.removeAttribute('src');
+    const showImages=(values,preferred='')=>{
+      const images=[...new Set(values.map(url).filter(link=>link.startsWith('https://')))];
+      hidden.value=images.includes(preferred)?preferred:images[0]||'';
+      choices.replaceChildren();
+      gallery.hidden=!images.length;
+      images.forEach((image,index)=>{
+        const choice=document.createElement('button');
+        choice.type='button';
+        choice.setAttribute('aria-label','Choisir la photo '+(index+1)+' sur '+images.length);
+        choice.setAttribute('aria-pressed',String(image===hidden.value));
+        choice.style.cssText='width:100px;padding:5px;display:grid;gap:4px;justify-items:center';
+        const thumbnail=document.createElement('img');
+        thumbnail.src=image;
+        thumbnail.alt='Photo '+(index+1);
+        thumbnail.referrerPolicy='no-referrer';
+        thumbnail.loading='lazy';
+        thumbnail.style.cssText='width:86px;height:86px;border-radius:6px;object-fit:contain;background:white';
+        choice.append(thumbnail);
+        choice.onclick=()=>{
+          hidden.value=image;
+          for(const button of choices.children) button.setAttribute('aria-pressed',String(button===choice));
+        };
+        choices.append(choice);
+      });
     };
-    showImage(initialImage);
+    showImages([initialImage],initialImage);
     let previous=input.value, sequence=0;
     const importLink=async()=>{
       const link=url(input.value.trim());
-      if(!link){showImage('');message.textContent=input.value?'Colle un lien HTTPS valide.':'';return;}
+      if(!link){showImages([]);message.textContent=input.value?'Colle un lien HTTPS valide.':'';return;}
       const request=++sequence;
       previous=input.value;
       trigger.disabled=true;
@@ -310,7 +330,7 @@
         if(node.elements.amount&&!node.elements.amount.value&&result.price) node.elements.amount.value=result.price;
         if(node.elements.use&&(!node.elements.use.value||/^(Achetez|Acheter|Shop|Buy)\b/i.test(node.elements.use.value))&&result.description) node.elements.use.value=result.description.slice(0,300);
         if(node.elements.ingredients&&!node.elements.ingredients.value&&result.ingredients) node.elements.ingredients.value=result.ingredients;
-        showImage(result.image);
+        showImages(Array.isArray(result.images)&&result.images.length?result.images:[result.image],hidden.value);
         const missing=[!result.image?'la photo':'',node.elements.ingredients&&!node.elements.ingredients.value?'la liste INCI':''].filter(Boolean);
         message.textContent=missing.length?'Import partiel. À compléter : '+missing.join(' et ')+'.':'Vérifie la référence et les informations récupérées avant d’enregistrer.';
         if(result.brandSource){
@@ -325,7 +345,7 @@
         if(request===sequence&&node.isConnected) message.textContent=error.message+' Tu peux compléter la fiche à la main.';
       }finally{if(request===sequence) trigger.disabled=false;}
     };
-    input.oninput=()=>{if(input.value!==previous){sequence++;trigger.disabled=false;showImage('');message.textContent='';}};
+    input.oninput=()=>{if(input.value!==previous){sequence++;trigger.disabled=false;showImages([]);message.textContent='';}};
     input.onchange=()=>{if(input.value!==previous) importLink();};
     trigger.onclick=importLink;
   }
