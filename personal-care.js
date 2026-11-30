@@ -181,6 +181,7 @@
   const options=values=>values.map(([key,label])=>`<option value="${escape(key)}">${escape(label)}</option>`).join('');
   const photoField='<label>Photo<input name="photo" type="file" accept="image/*"></label>';
   function form(title,markup,handler){
+    observeCollage();
     main.innerHTML=`<section class="care-card care-form"><h3>${title}</h3><form>${markup}
       <footer>${button('back','Retour')}<button class="care-primary">Enregistrer</button></footer></form></section>`;
     const node=main.querySelector('form');
@@ -196,6 +197,7 @@
   }
 
   function render(){
+    observeCollage();
     nav.innerHTML=sections.map(section=>`<button type="button" data-section="${section}" aria-pressed="${section===active}">${section}</button>`).join('');
     if(active==='Mon budget') return renderBudget();
     if(active==='Vision board') return renderBoard();
@@ -395,7 +397,7 @@
   }
 
   const boardStickers=new Map();
-  const boardModule=()=>import('./modules/vision-board.mjs?v=2');
+  const boardModule=()=>import('./modules/vision-board.mjs?v=3');
   const hasBoardPhoto=card=>card.photo||url(card.imageUrl);
   const boardWishes=()=>state.wishes.slice().sort((a,b)=>Number(b.priority)-Number(a.priority)||a.amount-b.amount);
   const boardCards=()=>board==='wishes'
@@ -422,23 +424,37 @@
     return boardStickers.get(cacheKey);
   }
 
+  const collageSize=new ResizeObserver(([entry])=>entry.target.paintCollage?.());
+  function observeCollage(art){
+    collageSize.disconnect();
+    if(art) collageSize.observe(art);
+  }
+
   async function prepareBoard(node, cards){
     const account=owner;
     const engine=await boardModule();
+    if(!node.isConnected||account!==userRef) return [];
     const stickers=cards.filter(hasBoardPhoto);
     const art=node.querySelector('.care-collage');
     const caption=node.querySelector('[data-collage-status]');
-    const paint=entries=>{
-      art.innerHTML=engine.boardPages(entries).map((pageEntries,page)=>{
-        const layout=engine.composition(pageEntries,page);
-        return `<div class="care-collage-page">${layout.scenes.map(({x,y,w,h,name})=>
-          `<img class="care-collage-scene" src="${engine.sceneSource(name)}" alt="" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%">`).join('')}
-          ${layout.stickers.map(({card:entry,x,y,size,angle})=>
-          `<button type="button" class="care-sticker" data-action="board-card:${escape(entry.card.id)}" aria-label="${escape(entry.card.name)}" style="left:${x}%;top:${y}%;--size:${size};--angle:${angle}deg"><img src="${escape(entry.source)}" alt=""></button>`).join('')}</div>`;
-      }).join('');
-    };
-    if(!art.hasChildNodes()) paint([]);
     const results=[];
+    const paint=entries=>{
+      const width=art.clientWidth, height=art.clientHeight;
+      if(!width||!height) return;
+      const {scenes,stickers}=engine.composition(entries,width,height);
+      const focused=document.activeElement?.closest('.care-sticker')?.dataset.action;
+      art.innerHTML=scenes.map(({x,y,w,h,name})=>
+        `<img class="care-collage-scene" src="${engine.sceneSource(name)}" alt="" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%">`).join('')+
+        stickers.map(({card:entry,x,y,size,angle})=>
+        `<button type="button" class="care-sticker" data-action="board-card:${escape(entry.card.id)}" aria-label="${escape(entry.card.name)}" style="left:${x}%;top:${y}%;--size:${size}px;--angle:${angle}deg"><img alt=""></button>`).join('');
+      art.querySelectorAll('.care-sticker').forEach((sticker,index)=>{
+        sticker.firstElementChild.src=entries[index].source;
+        if(sticker.dataset.action===focused) sticker.focus({preventScroll:true});
+      });
+    };
+    art.paintCollage=()=>paint(results);
+    if(!art.hasChildNodes()) art.paintCollage();
+    observeCollage(art);
     for(let offset=0;offset<stickers.length;offset+=6){
       if(!node.isConnected||account!==userRef) return [];
       const batch=await Promise.all(stickers.slice(offset,offset+6).map(async card=>{
@@ -450,7 +466,7 @@
     if(node.isConnected&&account===userRef){
       paint(results);
       const missing=cards.length-results.length;
-      caption.textContent=missing?`${missing} ${missing===1?'article à compléter':'articles à compléter'} · Ouvre la liste sous le collage pour ajouter ou changer une photo.`:'';
+      caption.textContent=missing?`${missing} ${missing===1?'photo à compléter':'photos à compléter'} dans Options`:'';
     }
     return results;
   }
@@ -459,20 +475,35 @@
     const funds=budget(state,iso().slice(0,7));
     const suggestion=boardWishes().find(item=>item.amount>0&&item.amount<=funds.available);
     const cards=boardCards();
-    main.innerHTML=`<div class="care-golden"><div class="care-heading"><div><h3>Vision board</h3>
-      <p>${money(Math.max(0,funds.amounts.plaisir))} du mois + ${money(Math.max(0,funds.reserve))} d’épargne</p>
-      <strong class="care-budget-number">${money(funds.available)}</strong></div>${button('wish','+ Ajouter une envie',true)}</div>
-      ${suggestion?`<p class="care-suggestion">${escape(suggestion.name)} rentre dans ton budget. Il te resterait ${money(funds.available-suggestion.amount)}.</p>`:''}
-      <div class="care-toolbar">${button('show-wishes','Mes envies',board==='wishes')}${button('show-purchases','Mes plaisirs',board!=='wishes')}${button('pleasure','Je me suis fait plaisir')}</div>
-      <div class="care-toolbar care-collage-actions">
-        <button type="button" data-cutout>${board==='wishes'?'Détourer et placer mes envies':'Détourer et placer mes plaisirs'}</button>
-        <label>Fond d’écran <select aria-label="Format du fond d’écran"><option>iPhone</option><option>iPad</option><option>MacBook</option></select></label>
-        <button type="button" data-wallpaper>Télécharger</button>
+    main.innerHTML=`<div class="care-vision">
+      <div class="care-vision-bar">
+        <div class="care-toolbar">${button('show-wishes','Mes envies',board==='wishes')}${button('show-purchases','Mes plaisirs',board!=='wishes')}</div>
+        <details class="care-vision-options"><summary>Options</summary>
+          <div class="care-vision-menu">
+            <div><strong class="care-budget-number">${money(funds.available)}</strong>
+              <p>${money(Math.max(0,funds.amounts.plaisir))} du mois + ${money(Math.max(0,funds.reserve))} d’épargne</p></div>
+            ${suggestion?`<p class="care-suggestion">${escape(suggestion.name)} rentre dans ton budget. Il te resterait ${money(funds.available-suggestion.amount)}.</p>`:''}
+            <div class="care-toolbar">${button('wish','+ Ajouter une envie',true)}${button('pleasure','Je me suis fait plaisir')}</div>
+            <div class="care-toolbar care-collage-actions">
+              <button type="button" data-cutout>Détourer les photos</button>
+              <label>Fond d’écran <select aria-label="Format du fond d’écran"><option>iPhone</option><option>iPad</option><option>MacBook</option></select></label>
+              <button type="button" data-wallpaper>Télécharger</button>
+            </div>
+            ${cards.length?`<details class="care-board-list"><summary>${board==='wishes'?'Liste de mes envies':'Liste de mes plaisirs'} · ${cards.length}</summary><ul>${cards.map(card=>
+              `<li>${button('board-card:'+card.id,card.name)}${card.amount? `<span>${money(card.amount)}</span>`:''}</li>`).join('')}</ul></details>`:''}
+          </div>
+        </details>
       </div>
-      <p data-collage-status role="status"></p><div class="care-collage" aria-label="Collage photo"></div>
-      ${cards.length?`<details class="care-board-list"><summary>${board==='wishes'?'Liste de mes envies':'Liste de mes plaisirs'} · ${cards.length}</summary><ul>${cards.map(card=>
-        `<li>${button('board-card:'+card.id,card.name)}${card.amount? `<span>${money(card.amount)}</span>`:''}</li>`).join('')}</ul></details>`:''}</div>`;
+      <p data-collage-status role="status"></p><div class="care-collage" aria-label="Vision board"></div>
+    </div>`;
     const node=main.firstElementChild;
+    const options=node.querySelector('.care-vision-options');
+    options.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&options.open){
+        options.open=false;
+        options.querySelector('summary').focus();
+      }
+    });
     const caption=node.querySelector('[data-collage-status]');
     const cut=node.querySelector('[data-cutout]'), download=node.querySelector('[data-wallpaper]');
     let prepared;
@@ -509,6 +540,7 @@
   }
 
   function renderBoardCard(card){
+    observeCollage();
     const wish=board==='wishes';
     const funds=budget(state,iso().slice(0,7));
     main.innerHTML=`<div class="care-board-detail care-card">
@@ -920,7 +952,7 @@
     }
     if(name==='board-back'){
       renderBoard();
-      main.querySelector('.care-board-list summary')?.focus();
+      main.querySelector('.care-vision-options > summary')?.focus();
       return;
     }
     if(name==='done') return confirmRoutine(state.routines.find(item=>item.id===key));
@@ -955,6 +987,7 @@
     });
   };
   function hidePage(){
+    observeCollage();
     host.hidden=true;
     document.body.classList.remove('care-page-open');
   }
