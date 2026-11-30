@@ -409,7 +409,7 @@
       ${board==='wishes'&&card.amount>funds.available?`<p>Il te manque ${money(card.amount-funds.available)}</p>`:''}
       <div class="care-toolbar">${card.link?`<a href="${escape(url(card.link))}" target="_blank" rel="noopener">Voir le produit ↗</a>`:''}
       ${board==='wishes'?button('buy:'+card.id,'J’ai acheté',true)+button('priority:'+card.id,card.priority?'♥ Prioritaire':'♡ Priorité')+button('wish-reminder:'+card.id,'Rappel Apple'):''}
-      <details><summary>Options</summary>${card.photo||card.imageUrl?button('remove-photo:'+card.id,'Retirer la photo'):''}${button('remove-card:'+card.id,'Retirer du mur')}</details></div></div></article>`).join('')||'<p>Les photos que tu ajoutes apparaîtront ici.</p>'}</div></div>`;
+      <details><summary>Options</summary>${card.photo||card.imageUrl?button('remove-photo:'+card.id,'Retirer la photo'):''}${board==='wishes'?button('wish-photo:'+card.id,'Modifier la photo'):''}${button('remove-card:'+card.id,'Retirer du mur')}</details></div></div></article>`).join('')||'<p>Les photos que tu ajoutes apparaîtront ici.</p>'}</div></div>`;
     hydratePhotos();
   }
 
@@ -437,6 +437,34 @@
         window.location.href=destination;
       });
     node.querySelector('footer button:last-child').textContent='Ouvrir dans Raccourcis';
+  }
+
+  function wishPhotoForm(wish){
+    const node=form('Modifier la photo', '<p>'+escape(wish.name)+'</p>'+photoField+
+      field('Adresse de l’image','externalPhoto','url',wish.imageUrl),async values=>{
+      const file=values.get('photo'), image=await miniPhoto(file);
+      const source=url(values.get('externalPhoto'));
+      if(!image&&!source.startsWith('https://')) throw Error('Ajoute une photo ou une adresse HTTPS.');
+      const photoId=image?id():'';
+      await save(data=>{
+        const item=data.wishes.find(card=>card.id===wish.id);
+        if(!item) throw Error('Cette envie a été retirée.');
+        item.photo=photoId;
+        item.imageUrl=image?'':source;
+      },{id:photoId,data:image});
+    });
+    node.elements.externalPhoto.oninput=()=>{
+      const source=url(node.elements.externalPhoto.value);
+      preview.hidden=!source.startsWith('https://');
+      if(!preview.hidden) preview.src=source;
+    };
+    const preview=document.createElement('img');
+    preview.alt='Aperçu de la photo';
+    preview.referrerPolicy='no-referrer';
+    preview.style.maxWidth='160px';
+    preview.hidden=true;
+    node.querySelector('footer').before(preview);
+    node.elements.externalPhoto.oninput();
   }
 
   function wishForm(product){
@@ -790,6 +818,7 @@
     if(actions[name]){actions[name]();return;}
     if(name==='edit-product') return productForm(state.products.find(item=>item.id===key));
     const wish=state.wishes.find(item=>item.id===key);
+    if(name==='wish-photo'&&wish) return wishPhotoForm(wish);
     if(name==='buy'&&wish) return expenseForm('pleasure',{},wish);
     if(name==='priority') return save(data=>{const item=data.wishes.find(row=>row.id===key);if(item)item.priority=!item.priority;});
     if(name==='remove-photo'||name==='remove-card') return save(data=>{
