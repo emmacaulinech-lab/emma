@@ -861,6 +861,63 @@ export function mountPlanningWorkspace(container, bridge) {
     }
   }
 
+  function renderCareRoutine(parent, day, moment) {
+    if (!bridge.care || day !== today) return
+    const area = add(parent, 'div', '')
+    area.className = 'care-planning'
+    const title = moment === 'Matin' ? 'Soins du matin' : 'Soins du soir'
+    add(area, 'strong', title)
+    button(area, 'Voir ou adapter la routine', () => bridge.care.open('Aujourd’hui'))
+    bridge.care.planningCare(day).then(({ routines }) => {
+      if (!area.isConnected) return
+      const routine = routines.find(item => item.moment === moment)
+      if (!routine) return
+      add(area, 'p', routine.minutes + ' min')
+      const steps = add(area, 'ol', '')
+      for (const step of routine.steps) add(steps, 'li', step.product + ' · ' + step.action)
+    })
+  }
+
+  function renderCareSuggestions(container, day) {
+    if (!bridge.care || day !== today) return
+    const area = document.createElement('div')
+    area.hidden = true
+    container.append(area)
+    bridge.care.planningCare(day).then(({ suggestions }) => {
+      if (!area.isConnected) return
+      for (const { key, variants } of suggestions) {
+        const taskId = 'soin-' + key
+        if (!canBookOnDay({ id:taskId },day) || hasUpcomingBooking(taskId)) continue
+        const bounds = available(day, getSchedule(day))
+        const choices = variants.flatMap(([title,duration]) => {
+          const slot = firstSlot(bounds.occupied,bounds.start,bounds.end,duration)
+          return slot ? [{id:taskId,room:'Perso',careKey:key,title,duration,date:day,...slot}] : []
+        })
+        if (!choices.length) continue
+        area.hidden = false
+        const card = add(area, 'details', '')
+        card.className = 'care-planning'
+        add(card, 'summary', interval(choices[0]) + ' · ' + choices[0].title)
+        for (const task of choices) button(card, interval(task) + ' · Ajouter ' + task.title, () => {
+          const latest = available(day, getSchedule(day))
+          const slot = firstSlot(latest.occupied,latest.start,latest.end,task.duration)
+          if (!slot) { render(); return }
+          book({...task,...slot})
+        })
+        button(card, 'Me le reproposer', () => {
+          settingsForCareDay(day,taskId)
+          save()
+          render()
+        })
+      }
+    })
+  }
+
+  function settingsForCareDay(day, taskId) {
+    const settings=dayState(day)
+    settings.skip=[...new Set([...(settings.skip||[]),taskId])]
+  }
+
   function renderScheduleBlock(parent, block, day, settings, weekly = false, proposed = false, nested = false) {
     const sport = block.children ? bridge.sport(day) : null
     function addRoutineCheck(parent, title, start) {
@@ -964,6 +1021,7 @@ export function mountPlanningWorkspace(container, bridge) {
             start:child.start + elapsed, duration, sport:child.type === 'sport' ? sport : null, addCheck:addRoutineCheck})
         }
       }
+      renderCareRoutine(detail, day, 'Matin')
       if (day === today && !settings.routineOverrides?.['sport:0']) {
         button(detail, 'Ouvrir la séance de sport', () => bridge.openSport(sport))
       }
@@ -978,6 +1036,7 @@ export function mountPlanningWorkspace(container, bridge) {
         block.completedAt = now.toLocaleDateString('sv-SE') + 'T' + clock(now.getHours() * 60 + now.getMinutes())
         const id = bookingTaskId(block)
         state.completed[id] = today
+        if (block.careKey) bridge.care?.recordCare(block.careKey,today)
         delete state.pending[id]
         if (id === hangLaundryId) {
           state.laundry = 2
@@ -992,6 +1051,7 @@ export function mountPlanningWorkspace(container, bridge) {
         render()
       })
     } else if (['kitchen', 'evening-routine', 'robot'].includes(block.type)) {
+      if (block.type === 'evening-routine') renderCareRoutine(detail, day, 'Soir')
       const options = block.type === 'kitchen' ? ['Faire la vaisselle ou lancer le lave-vaisselle', 'Nettoyer la planche si utilisée', 'Essuyer le plan de travail'] :
         block.type === 'evening-routine' ? ['Douche', 'Soins', 'Hydratation'] : [block.title]
       for (const [index, text] of options.entries()) {
@@ -1266,6 +1326,7 @@ export function mountPlanningWorkspace(container, bridge) {
     const admin = adminSchedule()
     renderAdmin(container, date, admin)
     renderDayTimeline(container, scheduleBlocks({ morning, evening, clients, personal, robots, bookings }), date, settings)
+    renderCareSuggestions(container,date)
     if (notices.childElementCount) container.append(notices)
     container.append(controls)
     bridge.syncAdminNotifications?.(admin)

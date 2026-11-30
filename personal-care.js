@@ -1,0 +1,503 @@
+(function mountPersonalCare(){
+  'use strict';
+  const monthsTarget=200000;
+  const fixedDefaults=[
+    ['Apple Music',1099],['ChatGPT',2300],['Carte bancaire',1220],['Netflix',2198],
+    ['iCloud',999],['Assurance moyens de paiement (à confirmer)',300],
+    ['Crédit voiture',28203,'2027-02'],['MacBook',3883,'2027-11'],['iPhone',5538,'2028-03'],
+    ['Assurance voiture',15095],['SFR téléphone',1895],['SFR box',2399],['HBO',1099],
+    ['Mutuelle',0],['Prévoyance',0]
+  ].map(([name,amount,end],i)=>({id:String(i),name,amount,end:end||''}));
+  const envelopes=[['courses','Courses',26],['essence','Essence',15],['chiens','Skyla & Madara',15],
+    ['generale','Épargne générale',20],['imprevus','Imprévus perso',12],['plaisir','Plaisir du mois',12]];
+  const names=Object.fromEntries([...envelopes.map(([id,name])=>[id,name]),['reserve','Épargne plaisir'],['veto','Épargne Skyla & Madara']]);
+  const defaults=()=>({fixed:fixedDefaults,weights:Object.fromEntries(envelopes.map(([id,,weight])=>[id,weight])),
+    entries:[],products:[],wishes:[],routines:[],careLog:[],closed:{}});
+  const iso=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
+  const money=value=>new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format(value/100);
+  const cents=value=>Math.round(Number(value)*100);
+  const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+  const url=value=>{try{const parsed=new URL(value);return ['http:','https:'].includes(parsed.protocol)?parsed.href:'';}catch{return '';}};
+  const id=()=>crypto.randomUUID();
+  const sum=items=>items.reduce((total,item)=>total+item.amount,0);
+  const sections=['Aujourd’hui','Mes produits','Mes routines','Vision board','Mon budget'];
+  const host=document.createElement('dialog');
+  host.className='care-workspace';
+  host.innerHTML='<header><h2>Soins & beauté</h2><button type="button" data-close aria-label="Fermer">×</button></header><nav aria-label="Soins et beauté"></nav><p data-status role="status"></p><main></main>';
+  document.body.append(host);
+  const main=host.querySelector('main'), nav=host.querySelector('nav'), status=host.querySelector('[data-status]');
+  let state=null, owner=null, busy=false, active='Aujourd’hui', month=iso().slice(0,7), board='wishes';
+  let loading;
+  function refreshDashboard(){
+    const preview=document.querySelector('.care-dashboard-card p');
+    if(preview&&state) preview.textContent='Plaisir disponible · '+money(budget(state,iso().slice(0,7)).available);
+  }
+  const doc=()=>owner.collection('modules').doc('personalCare');
+  const relation=(entry,key)=>entry.parts?.filter(part=>part.key===key).reduce((n,p)=>n+p.amount,0)||0;
+
+  function budget(data, period){
+    const items=data.entries.filter(item=>item.date.startsWith(period+'-'));
+    const income=sum(items.filter(item=>item.kind==='income'));
+    const fixed=sum(data.fixed.filter(item=>!item.end||item.end>=period));
+    const base=Math.max(0,Math.min(income,monthsTarget)-fixed);
+    const extra=Math.max(0,income-monthsTarget);
+    let unassigned=base;
+    const amounts=Object.fromEntries(envelopes.map(([key],index)=>{
+      const amount=index===envelopes.length-1?unassigned:Math.floor(base*data.weights[key]/100);
+      unassigned-=amount;
+      return [key,amount-items.reduce((n,item)=>n+relation(item,key),0)];
+    }));
+    const earlier=data.entries.filter(item=>item.date.slice(0,7)<=period);
+    const rollovers=Object.entries(data.closed).filter(([key])=>key<period).map(([,value])=>value);
+    const pastMonths=[...new Set(earlier.filter(item=>item.kind==='income').map(item=>item.date.slice(0,7)))];
+    const savedSurplus=pastMonths.reduce((n,key)=>n+Math.floor(Math.max(0,sum(earlier.filter(item=>item.kind==='income'&&item.date.startsWith(key+'-')))-monthsTarget)/2),0);
+    const reserve=savedSurplus+rollovers.reduce((n,item)=>n+item.pleasure,0)-earlier.reduce((n,item)=>n+relation(item,'reserve'),0);
+    const general=rollovers.reduce((n,item)=>n+item.general,0)+amounts.generale+Math.ceil(extra/2);
+    const dogs=rollovers.reduce((n,item)=>n+item.dogs,0)-earlier.reduce((n,item)=>n+relation(item,'veto'),0);
+    return {income,fixed,extra,amounts,reserve,general,dogs,available:Math.max(0,amounts.plaisir)+Math.max(0,reserve)};
+  }
+
+  async function load(){
+    const account=userRef;
+    if(!account||!currentUser||!chargementReussi) return false;
+    if(owner===account&&state) return true;
+    if(loading?.account===account) return loading.promise;
+    owner=account;
+    state=null;
+    const pending={account,promise:null};
+    pending.promise=(async()=>{
+      try{
+        const snapshot=await account.collection('modules').doc('personalCare').get();
+        if(account!==userRef||account!==owner) return false;
+        state={...defaults(),...snapshot.data()};
+        return true;
+      }catch(error){console.error(error);return false;}
+      finally{if(loading===pending) loading=null;}
+    })();
+    loading=pending;
+    return pending.promise;
+  }
+
+  async function open(section='Aujourd’hui'){
+    if(!userRef||!currentUser||!chargementReussi){toast('Connecte-toi pour ouvrir Soins & beauté');return;}
+    active=section;
+    if(!host.open) host.showModal();
+    status.textContent='Chargement…';
+    if(!await load()){status.textContent='Impossible de charger Soins & beauté.';return;}
+    status.textContent='';
+    render();
+  }
+
+  async function save(update,photo){
+    if(!state||busy||owner!==userRef) return false;
+    busy=true;
+    status.textContent='Enregistrement…';
+    const account=owner, ref=doc();
+    try{
+      const next=await db.runTransaction(async transaction=>{
+        const previous=await transaction.get(ref);
+        if(account!==userRef) throw Error('Session modifiée.');
+        const draft={...defaults(),...previous.data()};
+        update(draft);
+        if(photo?.data) transaction.set(account.collection('modules').doc('personalCarePhoto-'+photo.id),{data:photo.data});
+        transaction.set(ref,draft);
+        return draft;
+      });
+      if(account!==userRef) return false;
+      state=next;
+      refreshDashboard();
+      status.textContent='';
+      if(host.open) render();
+      return true;
+    }catch(error){status.textContent=error.message||'Enregistrement impossible.';return false;}
+    finally{busy=false;}
+  }
+
+  function miniPhoto(file){
+    if(!file||!file.size) return Promise.resolve('');
+    return new Promise((resolve,reject)=>{
+      const image=new Image(), source=URL.createObjectURL(file);
+      image.onload=()=>{
+        URL.revokeObjectURL(source);
+        const scale=Math.min(1,900/Math.max(image.width,image.height));
+        const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+        canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+        resolve(canvas.toDataURL('image/jpeg',.78));
+      };
+      image.onerror=()=>{URL.revokeObjectURL(source);reject(Error('Image illisible. Essaie un fichier JPEG ou PNG.'));};
+      image.src=source;
+    });
+  }
+
+  async function vision(data,prompt){
+    const key=localStorage.getItem('anthropic_key');
+    if(!key) throw Error('La clé IA est nécessaire pour analyser une image.');
+    const response=await fetchIAAvecLoaderEmma('https://api.anthropic.com/v1/messages',{
+      method:'POST',headers:{'Content-Type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:'claude-sonnet-4-6',max_tokens:2200,messages:[{role:'user',content:[
+        {type:'image',source:{type:'base64',media_type:'image/jpeg',data:data.split(',')[1]}},
+        {type:'text',text:prompt+' Réponds exclusivement en JSON.'}
+      ]}]})
+    });
+    const result=await response.json();
+    if(!response.ok) throw Error(result.error?.message||'Analyse indisponible.');
+    return JSON.parse(result.content.map(part=>part.text||'').join('').replace(/^\s*```(?:json)?|\`\`\`\s*$/g,''));
+  }
+
+  const button=(action,label,primary=false)=>`<button type="button" class="${primary?'care-primary':''}" data-action="${action}">${label}</button>`;
+  const field=(label,name,type='text',value='',extra='')=>`<label>${label}<input name="${name}" type="${type}" value="${escape(value)}" ${extra}></label>`;
+  const options=values=>values.map(([key,label])=>`<option value="${escape(key)}">${escape(label)}</option>`).join('');
+  const photoField='<label>Photo<input name="photo" type="file" accept="image/*"></label>';
+  function form(title,markup,handler){
+    main.innerHTML=`<section class="care-card care-form"><h3>${title}</h3><form>${markup}
+      <footer>${button('back','Retour')}<button class="care-primary">Enregistrer</button></footer></form></section>`;
+    const node=main.querySelector('form');
+    node.onsubmit=async event=>{
+      event.preventDefault();
+      if(busy) return;
+      const submit=node.querySelector('footer button:last-child');
+      submit.disabled=true;
+      try{await handler(new FormData(node));}catch(error){status.textContent=error.message;}
+      finally{submit.disabled=false;}
+    };
+    return node;
+  }
+
+  function render(){
+    nav.innerHTML=sections.map(section=>`<button type="button" data-section="${section}" aria-pressed="${section===active}">${section}</button>`).join('');
+    if(active==='Mon budget') return renderBudget();
+    if(active==='Vision board') return renderBoard();
+    if(active==='Mes produits') return renderProducts();
+    if(active==='Mes routines') return renderRoutines();
+    renderToday();
+  }
+
+  function renderBudget(){
+    const funds=budget(state,month);
+    const closed=Boolean(state.closed[month]);
+    main.innerHTML=`<div class="care-toolbar">${field('Mois','month','month',month)}
+      ${button('income','+ Versement',true)}${button('expense','+ Dépense')}${button('scan','Scanner un ticket')}${button('pleasure','Je me suis fait plaisir')}</div>
+      <div class="care-metrics"><article><span>Versé ce mois</span><strong>${money(funds.income)}</strong></article>
+      <article><span>Charges fixes</span><strong>${money(funds.fixed)}</strong></article>
+      <article><span>Plaisir disponible</span><strong>${money(funds.available)}</strong></article></div>
+      <section class="care-card"><div class="care-heading"><h3>Mes enveloppes</h3>${button('weights','Modifier les %')}</div>
+      <div class="care-envelopes">${envelopes.filter(([key])=>key!=='generale').map(([key,label])=>`<div><span>${label}</span><strong>${money(funds.amounts[key])}</strong></div>`).join('')}</div></section>
+      <section class="care-card"><h3>Mes épargnes</h3><div class="care-envelopes">
+      ${[['Épargne générale',funds.general],['Épargne Skyla & Madara',funds.dogs],['Épargne plaisir',funds.reserve]].map(([label,amount])=>`<div><span>${label}</span><strong>${money(amount)}</strong></div>`).join('')}</div></section>
+      <section class="care-card"><div class="care-heading"><h3>Charges fixes</h3>${button('fixed','Gérer les charges')}</div></section>
+      <section class="care-card"><h3>Mouvements du mois</h3>
+      ${state.entries.filter(item=>item.date.startsWith(month+'-')).slice().reverse().map(item=>`<div class="care-line"><span>${escape(item.date)} · ${escape(item.name)}</span><strong>${item.kind==='income'?'+':'−'}${money(item.amount)}</strong></div>`).join('')||'<p>Aucun mouvement ce mois-ci.</p>'}
+      ${closed?'<p>Mois clôturé.</p>':month<iso().slice(0,7)?button('settle','Clôturer le mois'):''}</section>`;
+    main.querySelector('[name=month]').onchange=event=>{if(event.target.value){month=event.target.value;render();}};
+  }
+
+  function expenseForm(kind,prefill={},wish){
+    const pleasure=kind==='pleasure', income=kind==='income';
+    form(income?'Ajouter un versement':pleasure?'Je me suis fait plaisir':'Ajouter une dépense',
+      field('Date','date','date',prefill.date||(iso().startsWith(month)?iso():month+'-01'),'required')+
+      field(income?'Libellé':'Achat','name','text',wish?.name||prefill.name||'', 'required maxlength="120"')+
+      field('Montant (€)','amount','number',wish?wish.amount/100:(prefill.amount||''),'min=".01" step=".01" required')+
+      (income?'':`<label>Enveloppe<select name="key">${options(pleasure?[['plaisir',names.plaisir],['reserve',names.reserve],['mix','Combiner les deux']]:[['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>`)+
+      (!income&&!pleasure?`<details><summary>Répartir sur deux enveloppes</summary><label>Deuxième enveloppe<select name="second"><option value="">Aucune</option>${options([['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>${field('Montant sur la deuxième enveloppe (€)','secondAmount','number','','min=".01" step=".01"')}</details>`:'')+
+      (pleasure?photoField+field('Lien d’achat','link','url',wish?.link||'')+'<label class="care-check"><input name="product" type="checkbox"> Ajouter aussi à Mes produits</label>':''),
+      async values=>{
+        const date=values.get('date'), period=date.slice(0,7), amount=cents(values.get('amount')), name=values.get('name').trim();
+        if(!name||!Number.isSafeInteger(amount)||amount<=0) throw Error('Vérifie le libellé et le montant.');
+        const identifier=id();
+        const image=pleasure?await miniPhoto(values.get('photo')):'';
+        const photo=image?identifier:wish?.photo||'';
+        await save(data=>{
+          if(data.closed[period]) throw Error('Ce mois est déjà clôturé.');
+          if(wish&&!data.wishes.some(item=>item.id===wish.id)) throw Error('Cette envie a déjà été traitée.');
+          const key=values.get('key');
+          const funds=budget(data,period);
+          let parts=income?[]:[{key,amount}];
+          if(!income&&!pleasure&&values.get('second')){
+            const second=values.get('second'), part=cents(values.get('secondAmount'));
+            if(second===key||!Number.isSafeInteger(part)||part<=0||part>=amount) throw Error('Vérifie la répartition entre les deux enveloppes.');
+            parts=[{key,amount:amount-part},{key:second,amount:part}];
+          }
+          if(pleasure){
+            const available={plaisir:funds.amounts.plaisir,reserve:funds.reserve,mix:funds.available};
+            if(amount>available[key]) throw Error('Solde insuffisant dans cette enveloppe. Choisis une autre option.');
+            if(key==='mix'){
+              const base=Math.min(Math.max(0,funds.amounts.plaisir),amount);
+              parts=[{key:'plaisir',amount:base},{key:'reserve',amount:amount-base}];
+            }
+          }
+          data.entries.push({id:identifier,date,name,amount,kind,parts,photo,link:url(values.get('link')),show:pleasure});
+          if(wish) data.wishes=data.wishes.filter(item=>item.id!==wish.id);
+          if(pleasure&&values.has('product')) data.products.push({id:id(),name,photo,link:url(values.get('link')),category:'À préciser',ingredients:'',use:''});
+        },{id:identifier,data:image});
+      });
+    const select=main.querySelector('[name=key]');
+    if(select&&(wish||prefill.key)) select.value=wish?'mix':prefill.key;
+  }
+
+  function monthSettlement(){
+    form('Clôturer '+month,'<p>Le reste de l’enveloppe des chiens va à leur réserve. Le surplus des autres enveloppes du quotidien est partagé entre l’épargne générale et l’épargne plaisir.</p>',()=>save(data=>{
+      if(month>=iso().slice(0,7)||data.closed[month]) throw Error('Ce mois ne peut pas être clôturé.');
+      const funds=budget(data,month);
+      if(funds.income<funds.fixed) throw Error('Les charges fixes de ce mois restent à couvrir.');
+      const unused=Math.max(0,['courses','essence','imprevus','plaisir'].reduce((n,key)=>n+funds.amounts[key],0));
+      const pleasure=Math.floor(unused/2);
+      data.closed[month]={dogs:Math.max(0,funds.amounts.chiens),pleasure,general:unused-pleasure+funds.amounts.generale+Math.ceil(funds.extra/2)};
+    }));
+  }
+
+  function hydratePhotos(){
+    const account=owner;
+    const observer=new IntersectionObserver(items=>{
+      for(const {target,isIntersecting} of items){
+        if(!isIntersecting) continue;
+        observer.unobserve(target);
+        account.collection('modules').doc('personalCarePhoto-'+target.dataset.photo).get().then(snapshot=>{
+          if(account===userRef&&target.isConnected&&snapshot.data()?.data) target.src=snapshot.data().data;
+        }).catch(()=>{});
+      }
+    });
+    for(const image of main.querySelectorAll('[data-photo]')) observer.observe(image);
+  }
+
+  function renderBoard(){
+    const funds=budget(state,iso().slice(0,7));
+    const current=state.wishes.slice().sort((a,b)=>Number(b.priority)-Number(a.priority)||a.amount-b.amount);
+    const suggestion=current.find(item=>item.amount>0&&item.amount<=funds.available);
+    const cards=board==='wishes'?current:state.entries.filter(item=>item.kind==='pleasure'&&item.show).slice().reverse();
+    main.innerHTML=`<div class="care-golden"><div class="care-heading"><div><h3>Vision board</h3>
+      <p>${money(Math.max(0,funds.amounts.plaisir))} du mois + ${money(Math.max(0,funds.reserve))} d’épargne</p>
+      <strong class="care-budget-number">${money(funds.available)}</strong></div>${button('wish','+ Ajouter une envie',true)}</div>
+      ${suggestion?`<p class="care-suggestion">${escape(suggestion.name)} rentre dans ton budget. Il te resterait ${money(funds.available-suggestion.amount)}.</p>`:''}
+      <div class="care-toolbar">${button('show-wishes','Mes envies',board==='wishes')}${button('show-purchases','Mes plaisirs',board!=='wishes')}${button('pleasure','Je me suis fait plaisir')}</div>
+      <div class="care-gallery">${cards.map(card=>`<article class="care-tile">
+      ${card.photo?`<img data-photo="${escape(card.photo)}" alt="${escape(card.name)}" loading="lazy">`:'<div class="care-photo-placeholder" aria-hidden="true">♡</div>'}
+      <div><div class="care-heading"><strong>${escape(card.name)}</strong><span>${money(card.amount)}</span></div>
+      ${board==='wishes'&&card.amount>funds.available?`<p>Il te manque ${money(card.amount-funds.available)}</p>`:''}
+      <div class="care-toolbar">${card.link?`<a href="${escape(url(card.link))}" target="_blank" rel="noopener">Voir le produit ↗</a>`:''}
+      ${board==='wishes'?button('buy:'+card.id,'J’ai acheté',true)+button('priority:'+card.id,card.priority?'♥ Prioritaire':'♡ Priorité'):''}
+      <details><summary>Options</summary>${card.photo?button('remove-photo:'+card.id,'Retirer la photo'):''}${button('remove-card:'+card.id,'Retirer du mur')}</details></div></div></article>`).join('')||'<p>Les photos que tu ajoutes apparaîtront ici.</p>'}</div></div>`;
+    hydratePhotos();
+  }
+
+  function wishForm(){
+    form('Ajouter une envie',field('Nom','name','text','','required maxlength="120"')+field('Prix (€)','amount','number','','required min=".01" step=".01"')+photoField+field('Lien d’achat','link','url')+'<label class="care-check"><input type="checkbox" name="priority"> Envie prioritaire</label>',async values=>{
+      const identifier=id(), image=await miniPhoto(values.get('photo'));
+      const name=values.get('name').trim(), amount=cents(values.get('amount'));
+      if(!name||amount<=0||!Number.isSafeInteger(amount)) throw Error('Vérifie le nom et le prix.');
+      await save(data=>data.wishes.push({id:identifier,name,amount,link:url(values.get('link')),priority:values.has('priority'),photo:image?identifier:''}),{id:identifier,data:image});
+    });
+  }
+
+  const productCategories=['Visage','Corps','Cheveux','Maquillage','Autobronzant','À préciser'];
+  function renderProducts(){
+    main.innerHTML=`<div class="care-heading"><h3>Mes produits</h3><div class="care-toolbar">${button('product','+ Produit',true)}${button('group','Analyser des photos')}${button('import','Importer un inventaire')}</div></div>
+      <div class="care-gallery">${state.products.map(product=>`<article class="care-tile">
+      ${product.photo?`<img data-photo="${escape(product.photo)}" loading="lazy" alt="${escape(product.name)}">`:''}
+      <div><small>${escape(product.category)}</small><h3>${escape(product.name)}</h3><p>${escape(product.use)}</p>
+      ${product.ingredients?'<details><summary>Ingrédients</summary><p>'+escape(product.ingredients)+'</p></details>':''}
+      ${button('edit-product:'+product.id,'Modifier')}</div></article>`).join('')||'<p>Ajoute les produits que tu possèdes pour composer tes routines.</p>'}</div>`;
+    hydratePhotos();
+  }
+
+  function productForm(product={}){
+    const node=form('Fiche produit',field('Nom et référence','name','text',product.name,'required maxlength="160"')+
+      `<label>Catégorie<select name="category">${options(productCategories.map(value=>[value,value]))}</select></label>`+
+      field('Utilité, texture et fini','use','text',product.use,'maxlength="300"')+
+      `<label>Liste INCI<textarea name="ingredients" maxlength="3500">${escape(product.ingredients)}</textarea></label>`+
+      field('Lien produit ou source des ingrédients','link','url',product.link)+photoField,async values=>{
+        const identifier=product.id||id(), image=await miniPhoto(values.get('photo')), photoId=id();
+        const record={id:identifier,name:values.get('name').trim(),category:values.get('category'),use:values.get('use').trim(),
+          ingredients:values.get('ingredients').trim(),link:url(values.get('link')),photo:image?photoId:product.photo||''};
+        if(!record.name) throw Error('Ajoute le nom du produit.');
+        await save(data=>{data.products=data.products.filter(item=>item.id!==identifier).concat(record);},{id:photoId,data:image});
+      });
+    node.elements.category.value=product.category||'À préciser';
+  }
+
+  function normalizeProducts(records){
+    if(!Array.isArray(records)) throw Error('Le fichier doit contenir une liste de produits.');
+    return records.slice(0,100).filter(item=>typeof item?.name==='string'&&item.name.trim()).map(item=>({
+      id:id(),name:item.name.trim().slice(0,160),category:productCategories.includes(item.category)?item.category:'À préciser',
+      use:String(item.use||'').slice(0,300),ingredients:String(item.ingredients||'').slice(0,3500),link:url(item.link),photo:''
+    }));
+  }
+
+  function reviewProducts(records){
+    if(!records.length) throw Error('Aucun produit lisible.');
+    const node=form('Confirmer les produits',records.map((item,index)=>`<div class="care-card"><label class="care-check">
+      <input type="checkbox" name="chosen" value="${index}" checked> Ajouter ce produit</label>
+      ${field('Référence','name-'+index,'text',item.name,'maxlength="160"')}
+      <label>Ingrédients visibles<textarea name="ingredients-${index}" maxlength="3500">${escape(item.ingredients)}</textarea></label></div>`).join(''),values=>save(data=>{
+        for(const index of values.getAll('chosen')){
+          const name=values.get('name-'+index).trim();
+          if(name&&!data.products.some(product=>product.name.toLowerCase()===name.toLowerCase())){
+            data.products.push({...records[index],name,ingredients:values.get('ingredients-'+index).trim()});
+          }
+        }
+      }));
+    return node;
+  }
+
+  function scanProducts(importing=false){
+    form(importing?'Importer mon inventaire':'Analyser une photo groupée',
+      importing?'<label>Inventaire JSON<input type="file" name="photo" accept="application/json,.json" required></label>':photoField,async values=>{
+        const file=values.get('photo');
+        if(!file.size) throw Error('Sélectionne un fichier.');
+        status.textContent='Analyse en cours…';
+        try{
+          const records=importing?JSON.parse(await file.text()):await vision(await miniPhoto(file),
+            'Identifie uniquement les références cosmétiques lisibles. Renvoie un tableau de {name,category,use,ingredients,link}. Pour ingredients, transcris seulement une liste INCI visible. N’invente ni ingrédients ni URL. Indique dans name lorsqu’une référence est incertaine.');
+          reviewProducts(normalizeProducts(records));
+        }finally{status.textContent='';}
+      });
+  }
+
+  function scanReceipt(){
+    form('Scanner un ticket',photoField,async values=>{
+      if(!values.get('photo').size) throw Error('Ajoute une photo du ticket.');
+      status.textContent='Lecture du ticket…';
+      try{
+        const result=await vision(await miniPhoto(values.get('photo')),
+          'Lis ce ticket et renvoie {name,date,amount,key}, nom du magasin, date YYYY-MM-DD, total en euros, enveloppe parmi courses, essence, chiens, imprevus, plaisir. Laisse vides les champs illisibles. Ne devine pas.');
+        expenseForm('expense',{name:String(result.name||''),date:/^\d{4}-\d{2}-\d{2}$/.test(result.date)?result.date:iso(),amount:Number(result.amount)||'',key:result.key});
+      }finally{status.textContent='';}
+    });
+  }
+
+  function renderToday(){
+    const routines=state.routines.filter(item=>item.date===iso()).slice().reverse();
+    main.innerHTML=`<div class="care-today"><div class="care-heading"><h3>Ma routine du jour</h3>${button('routine','Adapter ma routine',true)}${button('log-care','Noter un soin fait')}</div>
+      <div class="care-columns">${['Matin','Soir'].map(moment=>{
+        const item=routines.find(routine=>routine.moment===moment);
+        return `<section class="care-card"><h3>${moment}</h3>${item?routineMarkup(item):'<p>Choisis tes produits pour cette routine.</p>'}
+          ${button('routine:'+moment,item?'Ajuster':'Créer ma routine',true)}${item?button('express:'+moment,'Version express'):''}</section>`;
+      }).join('')}</div></div>`;
+  }
+
+  function routineMarkup(item){
+    return `<p>${item.minutes} min</p><ol>${item.steps.map(step=>`<li><strong>${escape(step.product)}</strong> · ${escape(step.action)}</li>`).join('')}</ol>
+      ${item.reason?`<p>${escape(item.reason)}</p>`:''}`;
+  }
+
+  function routineForm(moment='Matin',express=false){
+    if(!state.products.length){status.textContent='Ajoute au moins un produit dans Mes produits.';return;}
+    form('Adapter ma routine',`<label>Moment<select name="moment">${options([['Matin','Matin'],['Soir','Soir']])}</select></label>`+
+      field('Temps disponible (min)','minutes','number',express?5:15,'min="1" max="60" required')+
+      '<label>Mon envie du jour<textarea name="request" placeholder="J’ai des cernes, je veux un teint glowy…" maxlength="400"></textarea></label>',async values=>{
+        const request=values.get('request'), limit=Number(values.get('minutes')), time=values.get('moment');
+        const inventory=state.products.map(({id,name,category,use,ingredients})=>({id,name,category,use,ingredients}));
+        const account=owner;
+        const data=await demanderJSONNutritionGlow(
+          'Compose une routine cosmétique '+time+' en '+limit+' minutes maximum. Demande : '+request+
+          '. Propose uniquement les produits du stock fourni, sans inventer d’ingrédients ni garantir la compatibilité. Si une fiche est incomplète, signale-le. '+
+          'Format {minutes,steps:[{id,action}],reason}. Stock : '+JSON.stringify(inventory)+' Retours : '+
+          JSON.stringify(state.routines.filter(item=>item.feedback).slice(-12).map(({steps,feedback})=>({steps,feedback}))), 'EMMA prépare tes soins…');
+        if(account!==userRef) return;
+        const steps=(Array.isArray(data.steps)?data.steps:[]).flatMap(step=>{
+          const product=inventory.find(item=>item.id===step?.id);
+          return product?[{product:product.name,action:String(step.action||'').slice(0,240)}]:[];
+        }).slice(0,12);
+        if(!steps.length||!Number.isFinite(data.minutes)||data.minutes<1||data.minutes>limit) throw Error('La routine ne correspond pas au temps demandé. Réessaie.');
+        const entry={id:id(),date:iso(),moment:time,minutes:data.minutes,steps,reason:String(data.reason||'').slice(0,400),feedback:''};
+        await save(next=>{next.routines=next.routines.filter(item=>item.date!==entry.date||item.moment!==time||item.feedback).concat(entry).slice(-90);});
+      }).elements.moment.value=moment;
+  }
+
+  function renderRoutines(){
+    main.innerHTML=`<div class="care-heading"><h3>Mes routines</h3>${button('routine','+ Routine',true)}</div>
+      <div class="care-columns">${state.routines.slice().reverse().map(item=>`<section class="care-card"><h3>${item.moment} · ${item.date}</h3>
+      ${routineMarkup(item)}<label>Mon retour <select data-feedback="${escape(item.id)}">${options([['','Choisir'],['Bonne tenue','Bonne tenue'],['Ça peluche','Ça peluche'],['Ça s’efface','Ça s’efface']])}</select></label></section>`).join('')||'<p>Tes routines apparaîtront ici.</p>'}</div>`;
+    for(const input of main.querySelectorAll('[data-feedback]')){
+      input.value=state.routines.find(item=>item.id===input.dataset.feedback).feedback||'';
+      input.onchange=()=>save(data=>{const item=data.routines.find(routine=>routine.id===input.dataset.feedback);if(item)item.feedback=input.value;});
+    }
+  }
+
+  function fixedForm(){
+    const rows=state.fixed;
+    form('Charges fixes',rows.map((row,index)=>`<div class="care-line">${field('Charge','name'+index,'text',row.name)}
+      ${field('Montant (€)','amount'+index,'number',row.amount/100,'min="0" step=".01"')}${field('Dernier mois','end'+index,'month',row.end)}</div>`).join('')+
+      '<p>Laisse le libellé vide pour retirer une charge.</p>'+field('Nouvelle charge','newName')+field('Montant (€)','newAmount','number','','min="0" step=".01"'),
+      values=>save(data=>{
+        data.fixed=rows.flatMap((row,index)=>{
+          const name=values.get('name'+index).trim();
+          return name?[{id:row.id,name,amount:cents(values.get('amount'+index)),end:values.get('end'+index)}]:[];
+        });
+        if(values.get('newName').trim()) data.fixed.push({id:id(),name:values.get('newName').trim(),amount:cents(values.get('newAmount')),end:''});
+      }));
+  }
+
+  function weightsForm(){
+    form('Répartition du budget',envelopes.map(([key,label])=>field(label+' (%)',key,'number',state.weights[key],'min="0" max="100" step="1" required')).join(''),
+      values=>save(data=>{
+        const weights=Object.fromEntries(envelopes.map(([key])=>[key,Number(values.get(key))]));
+        if(Object.values(weights).reduce((a,b)=>a+b,0)!==100) throw Error('Le total doit faire 100 %.');
+        data.weights=weights;
+      }));
+  }
+
+  const careTypes={
+    cheveux:{label:'Lavage de cheveux',initial:3,variants:[['Lavage + brushing bouclé',50],['Lavage + brushing raide',35],['Lavage de cheveux',20]]},
+    masque:{label:'Masque cheveux',initial:7,variants:[['Masque cheveux',25]]},
+    autobronzant:{label:'Autobronzant',initial:7,variants:[['Autobronzant',20]]}
+  };
+
+  function recordCare(key,date){
+    return save(data=>{
+      if(careTypes[key]&&!data.careLog.some(item=>item.key===key&&item.date===date)) data.careLog.push({key,date});
+    });
+  }
+
+  function logCareForm(){
+    form('Noter un soin fait',`<label>Soin<select name="kind">${options(Object.entries(careTypes).map(([key,item])=>[key,item.label]))}</select></label>`+
+      field('Date','date','date',iso(),'required max="'+iso()+'"'),values=>recordCare(values.get('kind'),values.get('date')));
+  }
+
+  async function planningCare(day){
+    if(!await load()) return {routines:[],suggestions:[]};
+    const routines=state.routines.filter(item=>item.date===day).slice().reverse();
+    const suggestions=Object.entries(careTypes).flatMap(([key,item])=>{
+      const dates=state.careLog.filter(log=>log.key===key&&log.date<=day).map(log=>log.date).sort().slice(-7);
+      if(!dates.length) return [];
+      const toDay=value=>Date.parse(value)/86400000;
+      const gaps=dates.slice(1).map((date,index)=>toDay(date)-toDay(dates[index])).filter(gap=>gap>0);
+      const rhythm=gaps.length?Math.max(1,Math.round(gaps.reduce((a,b)=>a+b,0)/gaps.length)):item.initial;
+      return toDay(day)-toDay(dates.at(-1))>=rhythm?[{key,variants:item.variants}]:[];
+    });
+    return {routines,suggestions};
+  }
+
+  nav.onclick=event=>{if(event.target.dataset.section){active=event.target.dataset.section;status.textContent='';render();}};
+  main.onclick=event=>{
+    const action=event.target.closest('[data-action]')?.dataset.action;
+    if(!action||!state||busy) return;
+    const [name,key]=action.split(':');
+    const actions={back:render,income:()=>expenseForm('income'),expense:()=>expenseForm('expense'),pleasure:()=>expenseForm('pleasure'),
+      scan:scanReceipt,settle:monthSettlement,fixed:fixedForm,weights:weightsForm,wish:wishForm,product:()=>productForm(),
+      'log-care':logCareForm,group:()=>scanProducts(),import:()=>scanProducts(true),routine:()=>routineForm(key),express:()=>routineForm(key,true),
+      'show-wishes':()=>{board='wishes';render();},'show-purchases':()=>{board='purchases';render();}};
+    if(actions[name]){actions[name]();return;}
+    if(name==='edit-product') return productForm(state.products.find(item=>item.id===key));
+    const wish=state.wishes.find(item=>item.id===key);
+    if(name==='buy'&&wish) return expenseForm('pleasure',{},wish);
+    if(name==='priority') return save(data=>{const item=data.wishes.find(row=>row.id===key);if(item)item.priority=!item.priority;});
+    if(name==='remove-photo'||name==='remove-card') return save(data=>{
+      const card=data.wishes.find(item=>item.id===key)||data.entries.find(item=>item.id===key);
+      if(!card) return;
+      if(name==='remove-photo') card.photo='';
+      else if(card.kind==='pleasure') card.show=false;
+      else data.wishes=data.wishes.filter(item=>item.id!==key);
+    });
+  };
+  host.querySelector('[data-close]').onclick=()=>host.close();
+  window.EmmaPersonalCare={open,planningCare,recordCare,attachDashboard(aside){
+    if(aside.querySelector('.care-dashboard-card')) return;
+    const card=document.createElement('section');
+    card.className='refonte-preview care-dashboard-card';
+    card.innerHTML='<h3>Soins & beauté</h3><p>Ma routine du jour</p><button class="btn bg bsm" type="button">Ouvrir Soins & beauté</button>';
+    card.querySelector('button').onclick=()=>open();
+    aside.append(card);
+    load().then(ok=>{if(ok&&card.isConnected) refreshDashboard();});
+  }};
+  auth.onAuthStateChanged(user=>{if(!user||owner&&owner!==userRef){state=null;owner=null;host.close();main.replaceChildren();}});
+})();
