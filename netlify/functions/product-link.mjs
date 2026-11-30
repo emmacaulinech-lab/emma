@@ -14,6 +14,15 @@ function allowed(value){
 }
 const medicubeMask='https://medicube.us/products/kojic-acid-tumeric-overnight-wrapping-mask';
 
+// Ingredient names on the manufacturer’s US product page. The packaging remains the reference for regional variants.
+const medicubeMaskIngredients=[
+  'Water','Polyvinyl Alcohol','Butylene Glycol','Curcuma Longa (Turmeric) Root Extract','Glycerin',
+  'Niacinamide','1,2-Hexanediol','Isopentyldiol','Sodium Hyaluronate','Polyglyceryl-10 Laurate',
+  'Propanediol','Glycerol Glucoside','Glucose','Ethylhexylglycerin','Xanthan Gum',
+  'Adenosine','Disodium EDTA','Collagen Extract','Kojic Acid','Ascorbic Acid',
+  'Glycine Soja (Soybean) Oil','Retinol'
+].join(', ');
+
 function amazonAsin(page){
   if(!['amazon.fr','www.amazon.fr','amazon.com','www.amazon.com'].includes(page.hostname)) return '';
   return page.pathname.match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})(?:\/|$)/i)?.[1]?.toUpperCase()||'';
@@ -125,15 +134,17 @@ export default async function handler(request){
     const initial=allowed(input);
     const known=amazonAsin(initial)==='B0FB36X74P';
     let product;
-    try{product=await requestProduct(initial.href);}catch(error){if(!known) throw error;}
-    if(known){
-      let official;
-      try{official=await requestProduct(medicubeMask);}catch{}
-      product={...product,name:'Medicube · Kojic Acid Turmeric Overnight Wrapping Mask',
+    if(known||initial.href===medicubeMask){
+      const [merchant,official]=await Promise.all([
+        known?requestProduct(initial.href).catch(()=>null):null,
+        requestProduct(medicubeMask).catch(()=>null)
+      ]);
+      product={...merchant,name:'Medicube · Kojic Acid Turmeric Overnight Wrapping Mask',
         description:'Masque visage de nuit qui forme un film peel-off.',
-        image:product?.image||official?.image||'',ingredients:product?.ingredients||official?.ingredients||'',
-        brandSource:medicubeMask,price:product?.price??null};
-    }
+        image:'https://medicube.us/cdn/shop/files/2_01_ad64dd07-b6e4-4281-b169-dd94228e571b.jpg?v=1779348138&width=800',
+        ingredients:official?.ingredients||medicubeMaskIngredients,
+        brandSource:medicubeMask,price:merchant?.price??null};
+    }else product=await requestProduct(initial.href);
     if(!product.name&&!product.image) throw Error('Aucune fiche produit lisible sur ce lien.');
     return respond(product);
   }catch(error){
