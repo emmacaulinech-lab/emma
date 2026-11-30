@@ -133,3 +133,5 @@ body.care-page-open:has(.care-vision) > #emma-main-navigation { display:none!imp
 .care-board-detail > img { display:block; width:100%; max-height:55vh; object-fit:contain; background:#fff9f4; border-radius:12px; }
 .care-board-detail summary { cursor:pointer; }
 .care-board-detail .care-toolbar { margin:12px 0; }
+
+.care-sticker span { display:grid; place-items:center; min-height:65%; padding:3px; border-radius:8px; background:#fff4ea; color:#623e51; font-size:clamp(7px,calc(var(--size) / 8),13px); line-height:1.05; overflow-wrap:anywhere; }

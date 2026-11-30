@@ -27,6 +27,7 @@ export function rotatingSelection(items, limit, rotation) {
 export function composition(board, width, height) {
   const landscape = width > height;
   const {staged, stickers, moment, rotation} = board;
+  if (staged.length > 6 || stickers.length > 2) return fullComposition(board, width, height);
   const entries = [staged[0], null, staged[1], staged[2], staged[3], staged[4], moment, staged[5]];
   const scenes = [];
   for (let row = 0; row < CROSSINGS.length; row++) {
@@ -55,6 +56,58 @@ export function composition(board, width, height) {
   return {scenes, stickers: stickers.map((entry, index) => {
     const [x, y, angle] = accents[index];
     return {entry, x: landscape ? y : x, y: landscape ? 100 - x : y, angle, size: Math.min(width, height) * .17};
+  })};
+}
+
+function fullComposition({staged, stickers, moment}, width, height) {
+  const landscape = width > height;
+  const orient = ([x, y]) => landscape ? [y, 100 - x] : [x, y];
+  const entries = [...staged];
+  entries.splice(Math.ceil(entries.length / 3), 0, null);
+  entries.splice(Math.ceil(entries.length * 2 / 3), 0, moment);
+  while (entries.length < 8) entries.push(null);
+  const rows = Math.ceil(entries.length / 4);
+  const scenes = [];
+  let index = 0;
+  let top = 0;
+  for (let row = 0; row < rows; row++) {
+    const columns = Math.ceil((entries.length - index) / (rows - row));
+    const bottom = row === rows - 1 ? 100 : (row + 1) * 100 / rows + (row % 2 ? -2 : 2);
+    let upperLeft = 0, lowerLeft = 0;
+    for (let column = 0; column < columns; column++, index++) {
+      const last = column === columns - 1;
+      const seam = (column + 1) * 100 / columns;
+      const shift = (column + row) % 2 ? -1 : 1;
+      const upperRight = last ? 100 : seam + 5 * shift;
+      const lowerRight = last ? 100 : seam + 2 * shift;
+      const points = [[upperLeft, top], [upperRight, top], [lowerRight, bottom], [lowerLeft, bottom]].map(orient);
+      const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
+      const x = Math.min(...xs), y = Math.min(...ys);
+      const w = Math.max(...xs) - x, h = Math.max(...ys) - y;
+      const clip = points.map(([left, upper]) => [(left - x) * 100 / w, (upper - y) * 100 / h]);
+      const role = entries[index];
+      const source = role?.source || sceneSource(BACKDROPS[index % BACKDROPS.length]);
+      scenes.push({x, y, w, h, points, clip, source, card: role?.card, moment: role?.moment});
+      upperLeft = upperRight;
+      lowerLeft = lowerRight;
+    }
+    top = bottom;
+  }
+  const shortSide = Math.min(width, height);
+  const accentColumns = Math.ceil(Math.sqrt(stickers.length * .8));
+  const accentRows = Math.ceil(stickers.length / accentColumns);
+  return {scenes, stickers: stickers.map((entry, i) => {
+    const row = Math.floor(i / accentColumns);
+    const count = Math.min(accentColumns, stickers.length - row * accentColumns);
+    const column = i % accentColumns;
+    const inset = (column + row) % 2 ? 19 : -19;
+    const [x, y] = orient([(column + .68) * 100 / count, (row + .7) * 100 / accentRows + inset / accentRows]);
+    const size = shortSide * Math.min(.13, .57 / accentColumns, .62 / accentRows) * (i % 3 === 0 ? 1 : .86);
+    const keepInside = (coordinate, extent) => {
+      const margin = 60 * size / extent;
+      return Math.max(margin, Math.min(100 - margin, coordinate));
+    };
+    return {entry, x: keepInside(x, width), y: keepInside(y, height), size, angle: i % 2 ? 10 : -9};
   })};
 }
 
@@ -105,7 +158,7 @@ function makeCanvas(width, height) {
   return canvas;
 }
 
-export async function cutout(source, photoServers) {
+export async function cutout(source, photoServers, keepPackshot = false) {
   let image;
   if (source.startsWith('data:')) image = await loadImage(source);
   else {
@@ -123,6 +176,7 @@ export async function cutout(source, photoServers) {
   context.drawImage(image, 0, 0, width, height);
   const pixels = context.getImageData(0, 0, width, height);
   const bounds = removeBackdrop(pixels.data, width, height);
+  if (!bounds && keepPackshot) return canvas.toDataURL('image/jpeg', .88);
   if (!bounds) throw Error('Le fond est trop chargé. Essaie une photo sur fond uni ou un PNG détouré.');
   context.putImageData(pixels, 0, 0);
   const cropped = makeCanvas(bounds.w, bounds.h);
@@ -203,9 +257,22 @@ export async function wallpaper(device, board) {
     cover(context, scenes[index], x * width / 100, y * height / 100, w * width / 100, h * height / 100);
     context.restore();
   });
-  const accents = await Promise.all(layout.stickers.map(sticker => loadImage(sticker.entry.source)));
+  const accents = await Promise.all(layout.stickers.map(sticker => sticker.entry.source ? loadImage(sticker.entry.source).catch(() => null) : null));
   layout.stickers.forEach(({x, y, size, angle}, index) => {
     const image = accents[index];
+    if (!image) {
+      context.save();
+      const left = width * x / 100, top = height * y / 100;
+      context.fillStyle = '#fff4ea';
+      context.fillRect(left - size / 2, top - size / 3, size, size * 2 / 3);
+      context.font = `600 ${size * .14}px sans-serif`;
+      context.fillStyle = '#623e51';
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      context.fillText(layout.stickers[index].entry.card.name, left, top, size * .85);
+      context.restore();
+      return;
+    }
     const scale = size / Math.max(image.width, image.height);
     const w = image.width * scale, h = image.height * scale;
     context.save();

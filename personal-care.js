@@ -403,7 +403,7 @@
 
   const boardStickers=new Map();
   let boardRotation=0;
-  const boardModule=()=>import('./modules/vision-board.mjs?v=4');
+  const boardModule=()=>import('./modules/vision-board.mjs?v=5');
   const storedBoardPhoto=async (account,photoId)=>(await account.collection('modules').doc('personalCarePhoto-'+photoId).get()).data()?.data;
   const findBoardCard=(data,key)=>data.wishes.find(item=>item.id===key)||data.entries.find(item=>item.id===key&&item.kind==='pleasure');
   const hasBoardPhoto=card=>card.photo||url(card.imageUrl);
@@ -425,7 +425,7 @@
           // GitHub Pages serves the app. Netlify provides the retailer image function.
           'https://deploy-preview-71--emmacaulinech.netlify.app'
         ];
-        return engine.cutout(image,photoServers);
+        return engine.cutout(image,photoServers,true);
       })().catch(error=>{boardStickers.delete(cacheKey);throw error;});
       boardStickers.set(cacheKey,request);
     }
@@ -457,9 +457,9 @@
         const action=card?'board-card:'+card.id:'vision-moment:'+moment.id;
         return `<button type="button" class="care-collage-frame" data-action="${escape(action)}" aria-label="${escape((card||moment).name)}" style="${artStyle(scene)}"><img data-scene alt=""></button>`;
       }).join('')+stickers.map(({entry,x,y,size,angle})=>
-        `<button type="button" class="care-sticker" data-action="board-card:${escape(entry.card.id)}" aria-label="${escape(entry.card.name)}" style="left:${x}%;top:${y}%;--size:${size}px;--angle:${angle}deg"><img alt=""></button>`).join('');
+        `<button type="button" class="care-sticker" data-action="board-card:${escape(entry.card.id)}" aria-label="${escape(entry.card.name)}" style="left:${x}%;top:${y}%;--size:${size}px;--angle:${angle}deg">${entry.source?'<img alt="">':`<span>${escape(entry.card.name)}</span>`}</button>`).join('');
       art.querySelectorAll('[data-scene]').forEach((image,index)=>{image.src=scenes[index].source;});
-      art.querySelectorAll('.care-sticker').forEach((sticker,index)=>{sticker.firstElementChild.src=stickers[index].entry.source;});
+      art.querySelectorAll('.care-sticker').forEach((sticker,index)=>{if(stickers[index].entry.source) sticker.firstElementChild.src=stickers[index].entry.source;});
       if(focused) [...art.querySelectorAll('[data-action]')].find(item=>item.dataset.action===focused)?.focus({preventScroll:true});
     };
     art.paintCollage=paint;
@@ -472,28 +472,27 @@
       if(card.scenePhoto||builtIn&&!used.has(builtIn)){
         staged.push({card,builtIn});
         if(builtIn&&!card.scenePhoto) used.add(builtIn);
-      }else if(hasBoardPhoto(card)) packshots.push(card);
+      }else packshots.push(card);
     }
-    const selectedScenes=engine.rotatingSelection(staged,6,rotation);
-    const selectedPackshots=engine.rotatingSelection(packshots,2,rotation);
     const moment=engine.rotatingSelection(state.visionMoments.slice().reverse(),1,rotation)[0];
     const visible=async (items,resolve)=>(await Promise.all(items.map(item=>resolve(item).catch(()=>null)))).filter(Boolean);
-    const [scenes,accents,moments]=await Promise.all([
-      visible(selectedScenes,async ({card,builtIn})=>{
+    const [scenes,moments]=await Promise.all([
+      visible(staged,async ({card,builtIn})=>{
         const source=card.scenePhoto?await storedBoardPhoto(account,card.scenePhoto):builtIn;
         return source?{card,source}:null;
       }),
-      visible(selectedPackshots,async card=>({card,source:await boardSticker(card,engine,account)})),
       visible(moment?[moment]:[],async item=>{
         const original=await storedBoardPhoto(account,item.photo);
         return original?{moment:item,source:await engine.harmonizePhoto(original,item.intensity)}:null;
       })
     ]);
+    const stagedIds=new Set(scenes.map(({card})=>card.id));
+    const accents=await Promise.all([...packshots,...staged.filter(({card})=>!stagedIds.has(card.id)).map(({card})=>card)]
+      .map(async card=>({card,source:hasBoardPhoto(card)?await boardSticker(card,engine,account).catch(()=>null):null})));
     if(!node.isConnected||account!==userRef) return null;
     Object.assign(montage,{staged:scenes,stickers:accents,moment:moments[0]});
     paint();
-    const missing=selectedScenes.length+selectedPackshots.length+Number(!!moment)-
-      montage.staged.length-montage.stickers.length-Number(!!montage.moment);
+    const missing=accents.filter(({source})=>!source).length+Number(!!moment&&!montage.moment);
     caption.textContent=missing?`${missing} ${missing===1?'photo à compléter':'photos à compléter'} dans Options`:'';
     return montage;
   }
@@ -561,7 +560,7 @@
       <div class="care-vision-bar">
         <div class="care-toolbar">${button('show-wishes','Mes envies',board==='wishes')}${button('show-purchases','Mes plaisirs',board!=='wishes')}</div>
         <div class="care-toolbar">
-          ${cards.length>2||state.visionMoments.length>1?button('vision-rotate','Autre sélection'):''}
+          ${state.visionMoments.length>1?button('vision-rotate','Autre moment'):''}
         <details class="care-vision-options"><summary>Options</summary>
           <div class="care-vision-menu">
             <div><strong class="care-budget-number">${money(funds.available)}</strong>
