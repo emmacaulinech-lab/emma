@@ -56,7 +56,13 @@
 .care-tile details button { display:block; margin-top:4px; }
 .care-today,.care-today .care-card { display:grid; gap:12px; }
 .care-workspace ol { padding-left:20px; }
-.care-dashboard-card.refonte-preview { background:linear-gradient(135deg,#fde8f3e6,#fff6fbd4); border-color:#f2cfe1; color:#683d59; }
+.refonte-sidebar .care-dashboard-card.refonte-preview {
+  --section-tint: 240 146 195;
+  --section-ink: #7b3d63;
+  background:linear-gradient(145deg,rgb(247 172 210 / .70),rgb(255 228 243 / .78)) !important;
+  border-color:rgb(255 238 247 / .93);
+  color:#683d59;
+}
 .care-planning { margin:8px 0; padding:10px; border-radius:12px; background:#fff0f6b8; }
 @media(max-width:520px){
   .care-workspace main,.care-workspace nav,.care-workspace > header { padding-left:12px; padding-right:12px; }
