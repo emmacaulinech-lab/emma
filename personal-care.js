@@ -222,8 +222,8 @@
     const pleasure=kind==='pleasure', income=kind==='income';
     const node=form(income?'Ajouter un versement':pleasure?'Je me suis fait plaisir':'Ajouter une dépense',
       field('Date','date','date',prefill.date||(iso().startsWith(month)?iso():month+'-01'),'required')+
-      field(income?'Libellé':'Achat','name','text',wish?.name||prefill.name||'', 'required maxlength="120"')+
-      field('Montant (€)','amount','number',wish?wish.amount/100:(prefill.amount||''),'min=".01" step=".01" required')+
+      field(income?'Libellé':'Achat','name','text',wish?.name||prefill.name||'', 'required maxlength="160"')+
+      field('Montant (€)','amount','number',wish?(wish.amount?wish.amount/100:''):(prefill.amount||''),'min=".01" step=".01" required')+
       (income?'':`<label>Enveloppe<select name="key">${options(pleasure?[['plaisir',names.plaisir],['reserve',names.reserve],['mix','Combiner les deux']]:[['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>`)+
       (!income&&!pleasure?`<details><summary>Répartir sur deux enveloppes</summary><label>Deuxième enveloppe<select name="second"><option value="">Aucune</option>${options([['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>${field('Montant sur la deuxième enveloppe (€)','secondAmount','number','','min=".01" step=".01"')}</details>`:'')+
       (pleasure?photoField+productLinkField('Lien d’achat',wish?.link||'')+'<label class="care-check"><input name="product" type="checkbox"> Ajouter aussi à Mes produits</label>':''),
@@ -255,7 +255,9 @@
           }
           data.entries.push({id:identifier,date,name,amount,kind,parts,photo,imageUrl,link:url(values.get('link')),show:pleasure});
           if(wish) data.wishes=data.wishes.filter(item=>item.id!==wish.id);
-          if(pleasure&&values.has('product')) data.products.push({id:id(),name,photo,imageUrl,link:url(values.get('link')),category:'À préciser',ingredients:'',use:''});
+          const restocked=wish?.productId&&data.products.find(item=>item.id===wish.productId);
+          if(restocked) restocked.empty=false;
+          if(pleasure&&!restocked&&values.has('product')) data.products.push({id:id(),name,photo,imageUrl,link:url(values.get('link')),category:'À préciser',ingredients:'',use:''});
         },{id:identifier,data:image});
       });
     if(pleasure) bindProductLink(node,wish?.imageUrl);
@@ -382,7 +384,7 @@
       <div class="care-toolbar">${button('show-wishes','Mes envies',board==='wishes')}${button('show-purchases','Mes plaisirs',board!=='wishes')}${button('pleasure','Je me suis fait plaisir')}</div>
       <div class="care-gallery">${cards.map(card=>`<article class="care-tile">
       ${cardPhoto(card)||'<div class="care-photo-placeholder" aria-hidden="true">♡</div>'}
-      <div><div class="care-heading"><strong>${escape(card.name)}</strong><span>${money(card.amount)}</span></div>
+      <div><div class="care-heading"><strong>${escape(card.name)}</strong><span>${card.amount>0?money(card.amount):'Prix à renseigner'}</span></div>
       ${board==='wishes'&&card.amount>funds.available?`<p>Il te manque ${money(card.amount-funds.available)}</p>`:''}
       <div class="care-toolbar">${card.link?`<a href="${escape(url(card.link))}" target="_blank" rel="noopener">Voir le produit ↗</a>`:''}
       ${board==='wishes'?button('buy:'+card.id,'J’ai acheté',true)+button('priority:'+card.id,card.priority?'♥ Prioritaire':'♡ Priorité'):''}
@@ -390,14 +392,18 @@
     hydratePhotos();
   }
 
-  function wishForm(){
-    const node=form('Ajouter une envie',field('Nom','name','text','','required maxlength="120"')+field('Prix (€)','amount','number','','required min=".01" step=".01"')+photoField+productLinkField('Lien d’achat')+'<label class="care-check"><input type="checkbox" name="priority"> Envie prioritaire</label>',async values=>{
+  function wishForm(product){
+    const node=form('Ajouter une envie',field('Nom','name','text',product?.name||'','required maxlength="160"')+field('Prix (€)','amount','number','',(product?'':'required ')+'min=".01" step=".01"')+photoField+productLinkField('Lien d’achat',product?.link)+'<label class="care-check"><input type="checkbox" name="priority"> Envie prioritaire</label>',async values=>{
       const identifier=id(), image=await miniPhoto(values.get('photo'));
       const name=values.get('name').trim(), amount=cents(values.get('amount'));
-      if(!name||amount<=0||!Number.isSafeInteger(amount)) throw Error('Vérifie le nom et le prix.');
-      await save(data=>data.wishes.push({id:identifier,name,amount,link:url(values.get('link')),priority:values.has('priority'),photo:image?identifier:'',imageUrl:image?'':url(values.get('imageUrl'))}),{id:identifier,data:image});
+      if(!name||amount<0||(!product&&!amount)||!Number.isSafeInteger(amount)) throw Error('Vérifie le nom et le prix.');
+      await save(data=>{
+        const link=url(values.get('link'));
+        if(product&&data.wishes.some(item=>item.productId===product.id||normalize(item.name)===normalize(name)||(link&&item.link===link))) throw Error('Ce produit est déjà dans tes envies.');
+        data.wishes.push({id:identifier,productId:product?.id||'',name,amount,link,priority:values.has('priority'),photo:image?identifier:product?.photo||'',imageUrl:image?'':url(values.get('imageUrl'))});
+      },{id:identifier,data:image});
     });
-    bindProductLink(node);
+    bindProductLink(node,product?.imageUrl);
   }
 
   const productCategories=['Visage','Corps','Cheveux','Maquillage','Autobronzant','À préciser'];
@@ -405,25 +411,30 @@
     main.innerHTML=`<div class="care-heading"><h3>Mes produits</h3><div class="care-toolbar">${button('product','+ Produit',true)}${button('group','Analyser des photos')}${button('import','Importer un inventaire')}</div></div>
       <div class="care-gallery">${state.products.map(product=>`<article class="care-tile">
       ${cardPhoto(product)}
-      <div><small>${escape(product.category)}</small><h3>${escape(product.name)}</h3><p>${escape(product.use)}</p>
+      <div><small>${escape(product.category)}${product.empty?' · Vide':''}</small><h3>${escape(product.name)}</h3><p>${escape(product.use)}</p>
       ${product.ingredients?'<details><summary>Ingrédients</summary><p>'+escape(product.ingredients)+'</p></details>':''}
-      ${button('edit-product:'+product.id,'Modifier')}</div></article>`).join('')||'<p>Ajoute les produits que tu possèdes pour composer tes routines.</p>'}</div>`;
+      <div class="care-toolbar">${button('edit-product:'+product.id,'Modifier')}
+      ${button((product.empty?'restock:':'empty:')+product.id,product.empty?'De nouveau en stock':'Vide')}${button('repurchase:'+product.id,'À racheter')}</div></div></article>`).join('')||'<p>Ajoute les produits que tu possèdes pour composer tes routines.</p>'}</div>`;
     hydratePhotos();
   }
 
   function productForm(product={}){
     const node=form('Fiche produit',field('Nom et référence','name','text',product.name,'required maxlength="160"')+
       `<label>Catégorie<select name="category">${options(productCategories.map(value=>[value,value]))}</select></label>`+
+      `<label>Rôle dans la routine<select name="role">${options([['','Détecter automatiquement'],['other','Autre soin ou maquillage'],...roles.map(([key,label])=>[key,label])])}</select></label>`+
       field('Utilité, texture et fini','use','text',product.use,'maxlength="300"')+
       `<label>Liste INCI<textarea name="ingredients" maxlength="3500">${escape(product.ingredients)}</textarea></label>`+
       productLinkField('Lien produit ou source des ingrédients',product.link)+photoField,async values=>{
         const identifier=product.id||id(), image=await miniPhoto(values.get('photo')), photoId=id();
-        const record={id:identifier,name:values.get('name').trim(),category:values.get('category'),use:values.get('use').trim(),
+        const record={id:identifier,name:values.get('name').trim(),category:values.get('category'),role:values.get('role'),use:values.get('use').trim(),
           ingredients:values.get('ingredients').trim(),link:url(values.get('link')),photo:image?photoId:product.photo||'',imageUrl:image?'':url(values.get('imageUrl'))};
         if(!record.name) throw Error('Ajoute le nom du produit.');
-        await save(data=>{data.products=data.products.filter(item=>item.id!==identifier).concat(record);},{id:photoId,data:image});
+        await save(data=>{const index=data.products.findIndex(item=>item.id===identifier);
+          if(index<0) data.products.push(record);
+          else data.products[index]={...data.products[index],...record};},{id:photoId,data:image});
       });
     node.elements.category.value=product.category||'À préciser';
+    node.elements.role.value=product.role||'';
     bindProductLink(node,product.imageUrl);
   }
 
@@ -485,37 +496,156 @@
       <div class="care-columns">${['Matin','Soir'].map(moment=>{
         const item=routines.find(routine=>routine.moment===moment);
         return `<section class="care-card"><h3>${moment}</h3>${item?routineMarkup(item):'<p>Choisis tes produits pour cette routine.</p>'}
-          ${button('routine:'+moment,item?'Ajuster':'Créer ma routine',true)}${item?button('express:'+moment,'Version express'):''}</section>`;
+          ${button('routine:'+moment,item?'Ajuster':'Créer ma routine',true)}${item?button('express:'+moment,'Version express')+button('done:'+item.id,item.used?'Modifier les produits utilisés':'Routine faite'):''}</section>`;
       }).join('')}</div></div>`;
   }
 
   function routineMarkup(item){
-    return `<p>${item.minutes} min</p><ol>${item.steps.map(step=>`<li><strong>${escape(step.product)}</strong> · ${escape(step.action)}</li>`).join('')}</ol>
+    return `<p>${item.minutes} min d’application environ</p><ol>${item.steps.map(step=>`<li><strong>${escape(step.product)}</strong> · ${escape(step.action)}</li>`).join('')}</ol>
       ${item.reason?`<p>${escape(item.reason)}</p>`:''}`;
   }
 
+  const normalize=value=>String(value||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  const roles=[
+    ['toner','Toner',1,/toner|tonique|brume|resurfacing/],
+    ['serum','Sérum',1,/serum/],
+    ['eye','Contour des yeux',1,/contour des yeux|eye treatment|eye gel|eye cream/],
+    ['cream','Crème visage',1,/hydratant|hydratante|facial cream|capsule cream/],
+    ['mask','Masque de nuit',2,/sleeping mask|overnight wrapping|masque de nuit|bio.collagen radiance/],
+    ['base','Base',1,/face base|base de maquillage|primer/],
+    ['foundation','Fond de teint',3,/fond de teint|foundation|double wear/],
+    ['concealer','Anticernes',1,/anti.?cernes|correcteur|skin correct|concealer/],
+    ['bronzer','Bronzer',1,/bronzing drops|bronzer|liquid contour|contouring/],
+    ['blush','Blush',1,/blush/],
+    ['powder','Poudre',1,/poudre|powder|airbrush flawless finish/]
+  ];
+  function productRole(product){
+    if(product.role) return product.role;
+    if(['Autobronzant','Corps','Cheveux'].includes(product.category)) return '';
+    const name=normalize(product.name);
+    const description=normalize(product.use);
+    const order=['mask','eye','concealer','base','powder','blush','bronzer','foundation','serum','toner','cream'];
+    for(const text of [name,description]){
+      const match=order.find(key=>roles.find(role=>role[0]===key)[3].test(text));
+      if(match) return match;
+    }
+    return '';
+  }
+
+  const careGoals=[['hydrate','Hydrater'],['glow','Teint glowy'],['matte','Limiter la brillance'],['eyes','Cernes visibles'],['dry','Peau qui tiraille']];
+  function chooseRoutine(data,{moment,limit,goals,makeup,foundation}){
+    const byRole=key=>data.products.filter(product=>!product.empty&&productRole(product)===key);
+    const history=data.routines.slice().reverse();
+    const recent=new Date(iso());
+    recent.setUTCDate(recent.getUTCDate()-30);
+    const counts=new Map();
+    for(const item of history.filter(row=>row.date>=recent.toISOString().slice(0,10))){
+      for(const productId of new Set(item.used?.map(step=>step.productId)||[])) counts.set(productId,(counts.get(productId)||0)+1);
+    }
+    const traits=product=>normalize([product?.name,product?.use,product?.ingredients].join(' '));
+    const score=product=>{
+      const text=traits(product);
+      return Number(goals.some(goal=>goal==='hydrate'||goal==='dry')&&/hydrat|glycerin|squalane|ceramide/.test(text))
+        +Number(goals.includes('glow')&&/eclat|glow|vitamin c|lumineu/.test(text))
+        +Number(goals.includes('matte')&&/matifiant|fini mat/.test(text))
+        +Number(goals.includes('eyes')&&/fatigue|cernes|correcteur/.test(text));
+    };
+    const pick=(role,allowed=()=>true)=>byRole(role).filter(allowed).sort((a,b)=>score(b)-score(a)||(counts.get(a.id)||0)-(counts.get(b.id)||0))[0];
+    const morning=moment==='Matin';
+    const face=morning&&makeup!=='none'?(byRole('foundation').find(item=>item.id===foundation)||pick('foundation')):null;
+    const fail=base=>face&&history.find(row=>{
+      const names=(row.used||row.steps).map(step=>step.product);
+      return row.feedback&&names.includes(face.name)&&names.includes(base.name);
+    });
+    const base=pick('base',item=>{
+      const feedback=fail(item)?.feedback;
+      return face&&feedback!=='Ça peluche'&&feedback!=='Ça s’efface'&&
+        (!/bobbi brown/.test(traits(item))||feedback==='Bonne tenue'||!/lancome|estee lauder/.test(traits(face)));
+    });
+    const nightMask=!morning&&limit>=8&&!goals.includes('dry')?pick('mask'):null;
+    const moisturizer=nightMask&&(!pick('cream')||(counts.get(nightMask.id)||0)<=(counts.get(pick('cream').id)||0))?nightMask:pick('cream');
+    const intensive=moisturizer&&/retinol|kojic|peel.off/.test(traits(moisturizer));
+    const active=item=>/kojic|resurfacing|vitamin c|retinol|acide exfoliant/.test(traits(item));
+    const mild=item=>!(intensive||goals.includes('dry')||selected.some(step=>active(data.products.find(product=>product.id===step.productId))))||!active(item);
+    const selected=[];
+    function add(product,role){
+      const minutes=roles.find(item=>item[0]===role)[2];
+      if(!product||selected.some(item=>item.productId===product.id)||selected.reduce((total,item)=>total+item.minutes,0)+minutes>limit) return;
+      selected.push({role,productId:product.id,product:product.name,action:roles.find(item=>item[0]===role)[1]+(role==='mask'?' · respecter le temps de pose indiqué sur le produit':''),minutes});
+    }
+    add(moisturizer,moisturizer&&productRole(moisturizer)==='mask'?'mask':'cream');
+    if(face) add(face,'foundation');
+    if(morning&&makeup!=='none'&&(makeup==='full'||goals.includes('eyes'))) add(pick('concealer'),'concealer');
+    if(limit>5||goals.includes('eyes')) add(pick('eye',mild),'eye');
+    if(limit>5){
+      add(pick('toner',mild),'toner');
+      add(pick('serum',mild),'serum');
+      if(face&&base&&makeup==='full') add(base,'base');
+    }
+    if(morning&&makeup!=='none'){
+      if(makeup==='full') add(pick('bronzer'),'bronzer');
+      add(pick('blush'),'blush');
+      if(makeup==='full'||goals.includes('matte')) add(pick('powder'),'powder');
+    }
+    selected.sort((a,b)=>roles.findIndex(role=>role[0]===a.role)-roles.findIndex(role=>role[0]===b.role));
+    const matchingFeedback=history.find(row=>row.feedback&&row.moment===moment&&
+      JSON.stringify((row.used||row.steps).map(step=>step.product).sort())===JSON.stringify(selected.map(step=>step.product).sort()));
+    const reason=matchingFeedback?.feedback==='Bonne tenue'?'Tu as déjà noté une bonne tenue avec cette association.':
+      'Association à tester. À besoin égal, EMMA privilégie les produits les moins utilisés sur les 30 derniers jours.';
+    return {steps:selected,minutes:selected.reduce((total,item)=>total+item.minutes,0),reason};
+  }
+
   function routineForm(moment='Matin',express=false){
-    if(!state.products.length){status.textContent='Ajoute au moins un produit dans Mes produits.';return;}
-    form('Adapter ma routine',`<label>Moment<select name="moment">${options([['Matin','Matin'],['Soir','Soir']])}</select></label>`+
+    const foundations=state.products.filter(item=>!item.empty&&productRole(item)==='foundation');
+    if(!state.products.some(item=>!item.empty)){status.textContent='Ajoute un produit disponible dans Mes produits.';return;}
+    const node=form('Adapter ma routine',`<label>Moment<select name="moment">${options([['Matin','Matin'],['Soir','Soir']])}</select></label>`+
       field('Temps disponible (min)','minutes','number',express?5:15,'min="1" max="60" required')+
-      '<label>Mon envie du jour<textarea name="request" placeholder="J’ai des cernes, je veux un teint glowy…" maxlength="400"></textarea></label>',async values=>{
-        const request=values.get('request'), limit=Number(values.get('minutes')), time=values.get('moment');
-        const inventory=state.products.map(({id,name,category,use,ingredients})=>({id,name,category,use,ingredients}));
-        const account=owner;
-        const data=await demanderJSONNutritionGlow(
-          'Compose une routine cosmétique '+time+' en '+limit+' minutes maximum. Demande : '+request+
-          '. Propose uniquement les produits du stock fourni, sans inventer d’ingrédients ni garantir la compatibilité. Si une fiche est incomplète, signale-le. '+
-          'Format {minutes,steps:[{id,action}],reason}. Stock : '+JSON.stringify(inventory)+' Retours : '+
-          JSON.stringify(state.routines.filter(item=>item.feedback).slice(-12).map(({steps,feedback})=>({steps,feedback}))), 'EMMA prépare tes soins…');
-        if(account!==userRef) return;
-        const steps=(Array.isArray(data.steps)?data.steps:[]).flatMap(step=>{
-          const product=inventory.find(item=>item.id===step?.id);
-          return product?[{product:product.name,action:String(step.action||'').slice(0,240)}]:[];
-        }).slice(0,12);
-        if(!steps.length||!Number.isFinite(data.minutes)||data.minutes<1||data.minutes>limit) throw Error('La routine ne correspond pas au temps demandé. Réessaie.');
-        const entry={id:id(),date:iso(),moment:time,minutes:data.minutes,steps,reason:String(data.reason||'').slice(0,400),feedback:''};
-        await save(next=>{next.routines=next.routines.filter(item=>item.date!==entry.date||item.moment!==time||item.feedback).concat(entry).slice(-90);});
-      }).elements.moment.value=moment;
+      '<fieldset><legend>Mon envie du jour</legend>'+careGoals.map(([key,label])=>`<label class="care-check"><input type="checkbox" name="goal" value="${key}"> ${label}</label>`).join('')+'</fieldset>'+
+      `<label>Maquillage<select name="makeup">${options([['none','Non'],['light','Léger'],['full','Complet']])}</select></label>
+      <label>Fond de teint<select name="foundation">${options([['','EMMA me propose'],...foundations.map(item=>[item.id,item.name])])}</select></label>
+      <label>Autre indication<textarea name="note" maxlength="200" placeholder="Ex. teint lumineux, cernes ou peau qui tiraille"></textarea></label>`,async values=>{
+        const time=values.get('moment'), limit=Number(values.get('minutes'));
+        const note=normalize(values.get('note'));
+        const noteGoals=[['hydrate',/hydrat/],['glow',/glow|lumineux|eclat/],['matte',/brill|matifi/],['eyes',/cerne/],['dry',/tiraille|peau seche/]];
+        const goals=[...new Set([...values.getAll('goal'),...noteGoals.filter(([,pattern])=>pattern.test(note)).map(([key])=>key)])];
+        const request={moment:time,limit,goals,makeup:values.get('makeup'),foundation:values.get('foundation')};
+        const identifier=id(), date=iso();
+        await save(next=>{
+          const result=chooseRoutine(next,request);
+          if(!result.steps.length) throw Error('Aucun produit disponible ne correspond. Vérifie les types de soin dans Mes produits.');
+          next.routines=next.routines.filter(item=>item.date!==date||item.moment!==time||item.feedback||item.used);
+          next.routines.push({id:identifier,date,moment:time,...result,feedback:''});
+          next.routines=next.routines.slice(-90);
+        });
+      });
+    node.elements.moment.value=moment;
+    function updateMakeup(){
+      node.elements.makeup.disabled=node.elements.moment.value==='Soir';
+      node.elements.foundation.disabled=node.elements.makeup.disabled||node.elements.makeup.value==='none';
+    }
+    node.elements.moment.onchange=updateMakeup;
+    node.elements.makeup.onchange=updateMakeup;
+    updateMakeup();
+    node.querySelector('footer button:last-child').textContent='Composer ma routine';
+  }
+
+  function confirmRoutine(item){
+    const eligible=state.products.filter(product=>!product.empty||item.used?.some(step=>step.productId===product.id));
+    const steps=item.steps;
+    const choices=options([['','Étape sautée'],...eligible.map(product=>[product.id,product.name])]);
+    const originalIds=steps.map((step,index)=>item.used?item.used.find(row=>row.index===index)?.productId||'':
+      step.productId||eligible.find(product=>product.name===step.product)?.id||'');
+    const node=form('Routine faite',steps.map((step,index)=>`<label>${escape(step.action||step.product)}
+      <select name="step-${index}">${choices}</select></label>`).join(''),values=>save(data=>{
+        const entry=data.routines.find(row=>row.id===item.id);
+        if(!entry) throw Error('Cette routine a été modifiée. Rouvre-la.');
+        entry.used=steps.flatMap((step,index)=>{
+          const chosen=values.get('step-'+index);
+          const product=data.products.find(row=>row.id===chosen);
+          return product?[{index,productId:product.id,product:product.name,action:step.action}]:[];
+        });
+      }));
+    originalIds.forEach((value,index)=>{node.elements['step-'+index].value=value;});
   }
 
   function renderRoutines(){
@@ -587,6 +717,12 @@
     const action=event.target.closest('[data-action]')?.dataset.action;
     if(!action||!state||busy) return;
     const [name,key]=action.split(':');
+    if(name==='done') return confirmRoutine(state.routines.find(item=>item.id===key));
+    if(name==='repurchase') return wishForm(state.products.find(item=>item.id===key));
+    if(name==='empty'||name==='restock') return save(data=>{
+      const product=data.products.find(item=>item.id===key);
+      if(product) product.empty=name==='empty';
+    });
     const actions={back:render,income:()=>expenseForm('income'),expense:()=>expenseForm('expense'),pleasure:()=>expenseForm('pleasure'),
       scan:scanReceipt,settle:monthSettlement,fixed:fixedForm,weights:weightsForm,wish:wishForm,product:()=>productForm(),
       'log-care':logCareForm,group:()=>scanProducts(),import:()=>scanProducts(true),routine:()=>routineForm(key),express:()=>routineForm(key,true),
