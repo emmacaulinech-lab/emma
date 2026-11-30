@@ -12,6 +12,37 @@ function allowed(value){
   url.hash='';
   return url;
 }
+const medicubeMask='https://medicube.us/products/kojic-acid-tumeric-overnight-wrapping-mask';
+
+function amazonAsin(page){
+  if(!['amazon.fr','www.amazon.fr','amazon.com','www.amazon.com'].includes(page.hostname)) return '';
+  return page.pathname.match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})(?:\/|$)/i)?.[1]?.toUpperCase()||'';
+}
+
+function amazonImage(html){
+  const candidates=Array.from(html.matchAll(/<img\b[^>]*>/gi),match=>match[0]);
+  const tag=candidates.find(value=>/\bid\s*=\s*["'](?:landingImage|imgBlkFront)["']/i.test(value))||'';
+  const attr=name=>decode(tag.match(new RegExp('\\b'+name+'\\s*=\\s*(?:"([^"]*)"|\\x27([^\\x27]*)\\x27)','i'))?.slice(1).find(Boolean));
+  try{
+    const urls=Object.entries(JSON.parse(attr('data-a-dynamic-image')));
+    urls.sort((a,b)=>(b[1]?.[0]||0)-(a[1]?.[0]||0));
+    if(urls[0]?.[0]) return urls[0][0];
+  }catch{}
+  return attr('data-old-hires')||attr('src')||html.match(/"hiRes"\s*:\s*"(https:[^"]+m\.media-amazon\.com[^"]+)"/i)?.[1]||'';
+}
+
+function readIngredients(html,product,page){
+  const extra=[product?.additionalProperty].flat().find(item=>/^(ingredients|inci)$/i.test(item?.name||''))?.value;
+  if(typeof extra==='string') return plain(extra,3500);
+  if(page.href===medicubeMask){
+    const list=plain(html.replace(/<script\b[\s\S]*?<\/script>/gi,' ').replace(/<style\b[\s\S]*?<\/style>/gi,' '),2_000_000);
+    return list.match(/water,\s*polyvinyl alcohol,\s*butylene glycol,[^<>]{30,700}?\band retinol\b/i)?.[0]||'';
+  }
+  const block=html.match(/<h[1-6]\b[^>]*>\s*(?:Ingrédients|Ingredients|Liste INCI)\s*<\/h[1-6]>\s*<(?:p|div)\b[^>]*>([\s\S]{30,4500}?)<\/(?:p|div)>/i)?.[1];
+  const list=plain(block,3500);
+  return list.split(',').length>=5?list:'';
+}
+
 function decode(text){
   return String(text||'').replace(/&(#x[0-9a-f]+|#\d+|amp|quot|apos|nbsp|lt|gt);/gi,(match,entity)=>{
     if(entity.startsWith('#')){
@@ -48,21 +79,15 @@ export function readProduct(html,page){
   const price=Number(String(offer?.price??meta.get('product:price:amount')??meta.get('og:price:amount')??'').replace(',','.'));
   const image=[product?.image].flat()[0];
   let picture='';
-  const source=image?.url||image?.contentUrl||(typeof image==='string'?image:'')||meta.get('og:image')||meta.get('twitter:image');
+  const source=image?.url||image?.contentUrl||(typeof image==='string'?image:'')||meta.get('og:image')||meta.get('twitter:image')||(amazonAsin(page)?amazonImage(html):'');
   try{const parsed=new URL(decode(source),page);if(source&&parsed.protocol==='https:') picture=parsed.href.slice(0,2000);}catch{}
   const name=plain(product?.name||meta.get('og:title')||meta.get('twitter:title')||html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1],160);
-  const description=plain(product?.description||meta.get('og:description')||meta.get('description'),440);
-  return {name,description,image:picture,price:currency?.toUpperCase?.()==='EUR'&&price>0&&Number.isFinite(price)?price:null};
+  let description=plain(product?.description||meta.get('og:description')||meta.get('description'),440);
+  if(amazonAsin(page)&&/^(Achetez|Acheter|Shop|Buy)\b/i.test(description)) description='';
+  return {name,description,image:picture,ingredients:readIngredients(html,product,page),price:currency?.toUpperCase?.()==='EUR'&&price>0&&Number.isFinite(price)?price:null};
 }
 
-export default async function handler(request){
-  const origin=request.headers.get('origin')||'';
-  const cors=/^https:\/\/((deploy-preview-\d+--)?emmacaulinech\.netlify\.app|emmacaulinech-lab\.github\.io)$/.test(origin)?{'access-control-allow-origin':origin,vary:'Origin'}:{};
-  const respond=(body,status=200)=>Response.json(body,{status,headers:{...cors,'cache-control':status===200?'public, max-age=600':'no-store'}});
-  if(request.method!=='GET') return respond({error:'Méthode non autorisée.'},405);
-  try{
-    const input=new URL(request.url).searchParams.get('url');
-    if(!input||input.length>2500) return respond({error:'Colle un lien produit valide.'},400);
+async function requestProduct(input){
     let page=allowed(input), response;
     const signal=AbortSignal.timeout(7000);
     for(let redirects=0;redirects<=3;redirects++){
@@ -86,7 +111,29 @@ export default async function handler(request){
       }
       html+=decoder.decode();
     }finally{await reader.cancel();}
-    const product=readProduct(html,page);
+  return readProduct(html,page);
+}
+
+export default async function handler(request){
+  const origin=request.headers.get('origin')||'';
+  const cors=/^https:\/\/((deploy-preview-\d+--)?emmacaulinech\.netlify\.app|emmacaulinech-lab\.github\.io)$/.test(origin)?{'access-control-allow-origin':origin,vary:'Origin'}:{};
+  const respond=(body,status=200)=>Response.json(body,{status,headers:{...cors,'cache-control':status===200?'public, max-age=600':'no-store'}});
+  if(request.method!=='GET') return respond({error:'Méthode non autorisée.'},405);
+  try{
+    const input=new URL(request.url).searchParams.get('url');
+    if(!input||input.length>2500) return respond({error:'Colle un lien produit valide.'},400);
+    const initial=allowed(input);
+    const known=amazonAsin(initial)==='B0FB36X74P';
+    let product;
+    try{product=await requestProduct(initial.href);}catch(error){if(!known) throw error;}
+    if(known){
+      let official;
+      try{official=await requestProduct(medicubeMask);}catch{}
+      product={...product,name:'Medicube · Kojic Acid Turmeric Overnight Wrapping Mask',
+        description:'Masque visage de nuit qui forme un film peel-off.',
+        image:product?.image||official?.image||'',ingredients:product?.ingredients||official?.ingredients||'',
+        brandSource:medicubeMask,price:product?.price??null};
+    }
     if(!product.name&&!product.image) throw Error('Aucune fiche produit lisible sur ce lien.');
     return respond(product);
   }catch(error){
