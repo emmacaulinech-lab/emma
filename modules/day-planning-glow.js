@@ -136,21 +136,23 @@ export function mountNutritionAdvice(root, bridge) {
   next.className = 'nutrition-next-card'
   const meals = bridge.todayMeals?.() || []
   const idea = nextMealIdea(meals, new Date().getHours())
-  next.hidden = !idea
+  const hour = new Date().getHours()
+  const suggestedType = idea?.type || (hour < 11 ? 'petit-dejeuner' : hour < 15 ? 'dejeuner' : hour < 18 ? 'collation' : 'diner')
+  next.hidden = !idea && meals.some(meal => meal.type === 'diner')
   const result = element(root, 'section', '')
   result.className = 'nutrition-results'
   let request = 0
 
-  async function suggest(type, emoji, label) {
+  async function suggest(type, emoji, label, personal = false) {
     const id = ++request
     result.replaceChildren()
     element(result, 'p', 'EMMA cherche des idées…')
     result.scrollIntoView?.({ block: 'nearest' })
     try {
-      const ideas = await bridge.suggest(type)
+      const ideas = await bridge.suggest(type, personal)
       if (id !== request) return
       result.replaceChildren()
-      element(result, 'h3', 'Idées pour ' + label.toLowerCase())
+      element(result, 'h3', personal ? 'Ton conseil IA · ' + label : 'Idées pour ' + label.toLowerCase())
       for (const idea of ideas) {
         const card = recipeDetails(result, idea, idea.emoji || emoji)
         button(card, 'J’ai mangé ça', () => bridge.log(type, idea))
@@ -227,14 +229,16 @@ export function mountNutritionAdvice(root, bridge) {
     button(choices, 'Noter mon repas', () => manual(type, label))
   }
 
-  if (idea) {
-    foodIllustration(next, idea.emoji)
+  if (!next.hidden) {
+    const [, emoji, label] = mealTypes.find(([type]) => type === suggestedType)
+    foodIllustration(next, idea?.emoji || emoji)
     const details = element(next, 'div', '')
-    const [, emoji, label] = mealTypes.find(([type]) => type === idea.type)
     element(details, 'h3', 'Pour la suite · ' + label)
-    element(details, 'strong', idea.name)
-    element(details, 'p', idea.reason)
-    button(details, 'Voir d’autres idées', () => suggest(idea.type, emoji, label))
+    if (idea) {
+      element(details, 'strong', idea.name)
+      element(details, 'p', idea.reason)
+    }
+    button(details, 'Me conseiller avec l’IA', () => suggest(suggestedType, emoji, label, true))
   }
 
   button(actions, 'Mes recettes', () => {
