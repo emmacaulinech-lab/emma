@@ -12,7 +12,7 @@
     ['generale','Épargne générale',20],['imprevus','Imprévus perso',12],['plaisir','Plaisir du mois',12]];
   const names=Object.fromEntries([...envelopes.map(([id,name])=>[id,name]),['reserve','Épargne plaisir'],['veto','Épargne Skyla & Madara']]);
   const defaults=()=>({fixed:fixedDefaults,weights:Object.fromEntries(envelopes.map(([id,,weight])=>[id,weight])),
-    entries:[],products:[],wishes:[],visionMoments:[],routines:[],careLog:[],closed:{},paidFixed:{}});
+    entries:[],products:[],wishes:[],visionMoments:[],visionOrder:{},routines:[],careLog:[],closed:{},paidFixed:{}});
   const iso=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
   const money=value=>new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format(value/100);
   const cents=value=>Math.round(Number(value)*100);
@@ -403,7 +403,7 @@
 
   const boardStickers=new Map();
   let boardRotation=0;
-  const boardModule=()=>import('./modules/vision-board.mjs?v=6');
+  const boardModule=()=>import('./modules/vision-board.mjs?v=7');
   const storedBoardPhoto=async (account,photoId)=>(await account.collection('modules').doc('personalCarePhoto-'+photoId).get()).data()?.data;
   const findBoardCard=(data,key)=>data.wishes.find(item=>item.id===key)||data.entries.find(item=>item.id===key&&item.kind==='pleasure');
   const hasBoardPhoto=card=>card.photo||url(card.imageUrl);
@@ -444,7 +444,7 @@
     if(!node.isConnected||account!==userRef) return null;
     const art=node.querySelector('.care-collage');
     const caption=node.querySelector('[data-collage-status]');
-    const montage={staged:[],stickers:[],moment:null,rotation};
+    const montage={staged:[],stickers:[],moment:null,rotation,order:state.visionOrder?.[board]||0};
     const paint=()=>{
       const width=art.clientWidth, height=art.clientHeight;
       if(!width||!height) return;
@@ -568,6 +568,7 @@
             ${suggestion?`<p class="care-suggestion">${escape(suggestion.name)} rentre dans ton budget. Il te resterait ${money(funds.available-suggestion.amount)}.</p>`:''}
             <div class="care-toolbar">${button('wish','+ Ajouter une envie',true)}${button('pleasure','Je me suis fait plaisir')}${button('vision-moment','+ Ajouter un moment')}</div>
             <div class="care-toolbar care-collage-actions">
+              ${cards.length?button('vision-reorder','Réorganiser le collage'):''}
               <button type="button" data-cutout>Détourer les photos</button>
               <label>Fond d’écran <select aria-label="Format du fond d’écran"><option>iPhone</option><option>iPad</option><option>MacBook</option></select></label>
               <button type="button" data-wallpaper>Télécharger</button>
@@ -1043,6 +1044,15 @@
     const action=event.target.closest('[data-action]')?.dataset.action;
     if(!action||!state||busy) return;
     const [name,key]=action.split(':');
+    if(name==='vision-reorder'){
+      const currentBoard=board;
+      save(data=>{
+        data.visionOrder={...data.visionOrder,[currentBoard]:(data.visionOrder?.[currentBoard]||0)+1};
+      }).then(saved=>{
+        if(saved&&board===currentBoard) main.querySelector('.care-vision-options > summary')?.focus();
+      });
+      return;
+    }
     if(name==='vision-rotate'){
       boardRotation++;
       renderBoard();

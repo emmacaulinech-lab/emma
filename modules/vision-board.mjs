@@ -24,11 +24,17 @@ export function rotatingSelection(items, limit, rotation) {
   return Array.from({length: limit}, (_, index) => items[(start + index) % items.length]);
 }
 
+function rotateOrder(items, order) {
+  if (items.length < 2) return items;
+  const offset = order % items.length;
+  return offset ? [...items.slice(offset), ...items.slice(0, offset)] : items;
+}
+
 export function composition(board, width, height) {
   const landscape = width > height;
-  const {staged, stickers, moment, rotation} = board;
+  const {staged, stickers, moment, rotation, order = 0} = board;
   if (staged.length > 6 || stickers.length > 2) return fullComposition(board, width, height);
-  const entries = [staged[0], null, staged[1], staged[2], staged[3], staged[4], moment, staged[5]];
+  const entries = rotateOrder([staged[0], null, staged[1], staged[2], staged[3], staged[4], moment, staged[5]], order);
   const scenes = [];
   for (let row = 0; row < CROSSINGS.length; row++) {
     const [upperSplit, lowerSplit] = CROSSINGS[row];
@@ -52,16 +58,17 @@ export function composition(board, width, height) {
       scenes.push({x, y, w, h, points, clip, source, card: role?.card, moment: role?.moment});
     });
   }
-  return {scenes, stickers: seamStickers(scenes, stickers, width, height)};
+  return {scenes, stickers: seamStickers(scenes, rotateOrder(stickers, order), width, height, order)};
 }
 
-function fullComposition({staged, stickers, moment}, width, height) {
+function fullComposition({staged, stickers, moment, order = 0}, width, height) {
   const landscape = width > height;
   const orient = ([x, y]) => landscape ? [y, 100 - x] : [x, y];
   const entries = [...staged];
   entries.splice(Math.ceil(entries.length / 3), 0, null);
   entries.splice(Math.ceil(entries.length * 2 / 3), 0, moment);
   while (entries.length < 8) entries.push(null);
+  const orderedEntries = rotateOrder(entries, order);
   const rows = Math.ceil(entries.length / 4);
   const scenes = [];
   let index = 0;
@@ -81,7 +88,7 @@ function fullComposition({staged, stickers, moment}, width, height) {
       const x = Math.min(...xs), y = Math.min(...ys);
       const w = Math.max(...xs) - x, h = Math.max(...ys) - y;
       const clip = points.map(([left, upper]) => [(left - x) * 100 / w, (upper - y) * 100 / h]);
-      const role = entries[index];
+      const role = orderedEntries[index];
       const source = role?.source || sceneSource(BACKDROPS[index % BACKDROPS.length]);
       scenes.push({x, y, w, h, points, clip, source, card: role?.card, moment: role?.moment});
       upperLeft = upperRight;
@@ -89,10 +96,10 @@ function fullComposition({staged, stickers, moment}, width, height) {
     }
     top = bottom;
   }
-  return {scenes, stickers: seamStickers(scenes, stickers, width, height)};
+  return {scenes, stickers: seamStickers(scenes, rotateOrder(stickers, order), width, height, order)};
 }
 
-function seamStickers(scenes, stickers, width, height) {
+function seamStickers(scenes, stickers, width, height, order) {
   if (!stickers.length) return [];
   const shortSide = Math.min(width, height);
   const size = shortSide * Math.min(.13, .45 / Math.sqrt(stickers.length));
@@ -111,7 +118,8 @@ function seamStickers(scenes, stickers, width, height) {
     Math.min(y, 100 - y) * height / 100 >= margin
   );
   const distance = (a, b) => ((a.x - b.x) * width) ** 2 + ((a.y - b.y) * height) ** 2;
-  const center = {x: 50, y: 50};
+  const centers = [{x: 50, y: 50}, {x: 31, y: 38}, {x: 68, y: 62}, {x: 62, y: 31}];
+  const center = centers[order % centers.length];
   const anchors = candidates.map(point => ({...point, distance: -distance(point, center)}));
   return stickers.map((entry, i) => {
     const best = anchors.reduce((a, b) => b.distance > a.distance ? b : a);
