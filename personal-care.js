@@ -395,7 +395,7 @@
   }
 
   const boardStickers=new Map();
-  const boardModule=()=>import('./modules/vision-board.mjs');
+  const boardModule=()=>import('./modules/vision-board.mjs?v=2');
   const hasBoardPhoto=card=>card.photo||url(card.imageUrl);
   const boardWishes=()=>state.wishes.slice().sort((a,b)=>Number(b.priority)-Number(a.priority)||a.amount-b.amount);
   const boardCards=()=>board==='wishes'
@@ -426,37 +426,29 @@
     const account=owner;
     const engine=await boardModule();
     const stickers=cards.filter(hasBoardPhoto);
-    const pages=Math.max(1,Math.ceil(stickers.length/6));
     const art=node.querySelector('.care-collage');
     const caption=node.querySelector('[data-collage-status]');
-    art.innerHTML=Array.from({length:pages},(_,page)=>{
-      const layout=engine.composition(stickers.slice(page*6,page*6+6),page);
-      return `<div class="care-collage-page">${layout.scenes.map(({x,y,w,h,name})=>
-        `<img class="care-collage-scene" src="${engine.sceneSource(name)}" alt="" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%">`).join('')}
-        ${layout.stickers.map(({card,x,y,size,angle})=>
-        `<button hidden type="button" class="care-sticker" data-action="board-card:${escape(card.id)}" aria-label="${escape(card.name)}" style="left:${x}%;top:${y}%;--size:${size}cqw;--angle:${angle}deg"><img alt=""></button>`).join('')}</div>`;
-    }).join('');
-    const tiles=[...art.querySelectorAll('.care-sticker')];
+    const paint=entries=>{
+      art.innerHTML=engine.boardPages(entries).map((pageEntries,page)=>{
+        const layout=engine.composition(pageEntries,page);
+        return `<div class="care-collage-page">${layout.scenes.map(({x,y,w,h,name})=>
+          `<img class="care-collage-scene" src="${engine.sceneSource(name)}" alt="" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%">`).join('')}
+          ${layout.stickers.map(({card:entry,x,y,size,angle})=>
+          `<button type="button" class="care-sticker" data-action="board-card:${escape(entry.card.id)}" aria-label="${escape(entry.card.name)}" style="left:${x}%;top:${y}%;--size:${size};--angle:${angle}deg"><img src="${escape(entry.source)}" alt=""></button>`).join('')}</div>`;
+      }).join('');
+    };
+    if(!art.hasChildNodes()) paint([]);
     const results=[];
-    for(let offset=0;offset<stickers.length;offset+=4){
+    for(let offset=0;offset<stickers.length;offset+=6){
       if(!node.isConnected||account!==userRef) return [];
-      const batch=await Promise.all(stickers.slice(offset,offset+4).map(async (card,index)=>{
-        try{
-          const source=await boardSticker(card,engine,account);
-          if(!node.isConnected||account!==userRef) return null;
-          const tile=tiles[offset+index];
-          tile.querySelector('img').src=source;
-          tile.hidden=false;
-          return {card,source};
-        }catch{return null;}
+      const batch=await Promise.all(stickers.slice(offset,offset+6).map(async card=>{
+        try{return {card,source:await boardSticker(card,engine,account)};}
+        catch{return null;}
       }));
       results.push(...batch.filter(Boolean));
     }
     if(node.isConnected&&account===userRef){
-      // Keep the artwork compact if a retailer blocks one or more photos.
-      art.querySelectorAll('.care-collage-page').forEach((page,index)=>{
-        if(index&& !page.querySelector('.care-sticker:not([hidden])')) page.remove();
-      });
+      paint(results);
       const missing=cards.length-results.length;
       caption.textContent=missing?`${missing} ${missing===1?'article à compléter':'articles à compléter'} · Ouvre la liste sous le collage pour ajouter ou changer une photo.`:'';
     }

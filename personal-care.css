@@ -75,9 +75,16 @@
 .care-workspace .care-collage-actions select { width:auto; }
 .care-collage { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr)); overflow:hidden; border-radius:18px; }
 .care-collage-page { position:relative; isolation:isolate; overflow:hidden; aspect-ratio:1.17; container-type:inline-size; background:#edcfb5; }
+@media(min-width:1000px) {
+  .care-collage-page:nth-child(odd):last-child:not(:first-child) {
+    grid-column:1/-1;
+    aspect-ratio:2.34;
+    --sticker-unit:.5cqw;
+  }
+}
 .care-collage-scene { position:absolute; object-fit:cover; display:block; }
 .care-workspace .care-sticker {
-  position:absolute; display:block; width:var(--size); aspect-ratio:1; padding:0; border:0;
+  position:absolute; display:block; width:calc(var(--size) * var(--sticker-unit, 1cqw)); aspect-ratio:1; padding:0; border:0;
   background:transparent; box-shadow:none; transform:translate(-50%,-50%) rotate(var(--angle));
   transition:transform .18s ease; z-index:1;
 }

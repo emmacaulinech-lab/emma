@@ -1,21 +1,36 @@
-const SCENES = ['lagon', 'satin', 'terrasse', 'rose', 'plage', 'hublot'];
-const SLOTS = [
-  [27, 39, 23, -9], [76, 23, 19, 8], [57, 55, 24, -7],
-  [18, 76, 19, 8], [85, 73, 21, 9], [45, 83, 18, -10]
+const SCENES = [
+  ['lagon', 'terrasse', 'perles', 'piscine'],
+  ['cabriolet', 'satin', 'parasols', 'plage'],
+  ['rose', 'yacht', 'hublot', 'sorbet']
 ];
-export const wallSizes = {iPhone: [1290, 2796], iPad: [2048, 2732], MacBook: [2880, 1800]};
+const SCENE_LAYOUTS = [
+  [[0, 0, 64, 100], [62, 0, 38, 55], [62, 53, 38, 47], [46, 27, 26, 34]],
+  [[0, 0, 61, 63], [59, 0, 41, 63], [0, 61, 100, 39], [64, 50, 27, 34]],
+  [[41, 0, 59, 100], [0, 0, 43, 46], [0, 44, 43, 56], [21, 51, 30, 31]]
+];
+const SLOTS = [
+  [39, 49, 30, -10], [61, 43, 31, 8], [57, 65, 30, -6], [35, 70, 28, 6],
+  [74, 67, 23, 12], [24, 44, 24, -7], [49, 24, 24, -8], [75, 29, 24, 9]
+];
 
+export const wallSizes = {iPhone: [1290, 2796], iPad: [2048, 2732], MacBook: [2880, 1800]};
 export const sceneSource = name => `assets/vision-board/${name}.jpg`;
 
+export function boardPages(cards) {
+  const count = Math.max(1, Math.ceil(cards.length / SLOTS.length));
+  return Array.from({length: count}, (_, page) =>
+    cards.slice(Math.floor(page * cards.length / count), Math.floor((page + 1) * cards.length / count)));
+}
+
 export function composition(cards, page = 0, clock = false) {
-  // Broad photos overlap slightly so the edges meet at every screen size.
-  const scenes = [
-    [0, 0, 61, 51], [59, 0, 41, 42], [40, 40, 60, 60],
-    [0, 49, 42, 51], [24, 31, 39, 33]
-  ].map(([x, y, w, h], index) => ({x, y, w, h, name: SCENES[(index + page * 2) % SCENES.length]}));
+  const theme = page % SCENES.length;
+  const cycle = Math.floor(page / SCENES.length);
+  const scenes = SCENE_LAYOUTS[(theme + cycle) % SCENE_LAYOUTS.length].map(([x, y, w, h], index) =>
+    ({x, y, w, h, name: SCENES[theme][(index + cycle) % SCENES[theme].length]}));
   const stickers = cards.map((card, index) => {
-    const [x, y, size, angle] = SLOTS[index];
-    return {card, x, y: clock ? 22 + y * .76 : y, size, angle};
+    const [baseX, y, size, tilt] = SLOTS[index];
+    const x = page % 2 ? 100 - baseX : baseX;
+    return {card, x, y: clock ? 20 + y * .78 : y, size, angle: page % 2 ? -tilt : tilt};
   });
   return {scenes, stickers};
 }
@@ -132,9 +147,11 @@ export async function wallpaper(device, photos) {
   const [width, height] = wallSizes[device];
   const canvas = makeCanvas(width, height);
   const context = canvas.getContext('2d');
-  const scenes = Object.fromEntries(await Promise.all(SCENES.map(async name => [name, await loadImage(sceneSource(name))])));
   const figures = await Promise.all(photos.map(async ({card, source}) => ({card, image: await loadImage(source)})));
-  const panels = Math.max(1, Math.ceil(figures.length / 6));
+  const pages = boardPages(figures);
+  const panels = pages.length;
+  const sceneNames = new Set(pages.flatMap((cards, page) => composition(cards, page).scenes.map(scene => scene.name)));
+  const scenes = Object.fromEntries(await Promise.all([...sceneNames].map(async name => [name, await loadImage(sceneSource(name))])));
   const columns = Math.min(panels, Math.max(1, Math.round(Math.sqrt(panels * width / height))));
   const rows = Math.ceil(panels / columns);
   for (let row = 0; row < rows; row++) {
@@ -144,7 +161,7 @@ export async function wallpaper(device, photos) {
       const w = width / cells, h = height / rows;
       context.save();
       context.translate(column * w, row * h);
-      const layout = composition(figures.slice(page * 6, page * 6 + 6), page, device === 'iPhone' && row === 0);
+      const layout = composition(pages[page], page, device === 'iPhone' && row === 0);
       for (const {x, y, w: sw, h: sh, name} of layout.scenes) {
         cover(context, scenes[name], x * w / 100, y * h / 100, sw * w / 100, sh * h / 100);
       }
