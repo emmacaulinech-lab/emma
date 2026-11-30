@@ -1,13 +1,32 @@
 (function () {
   'use strict';
-  const homeModule = import('./modules/day-planning-home.js?v=40');
+  const homeModule = import('./modules/day-planning-home.js?v=41');
   const glowModule = import('./modules/day-planning-glow.js?v=36');
+  syncAgendaVersJournal = async function (rows = agendaData, day = document.getElementById('agenda-date')?.value || new Date().toLocaleDateString('sv-SE', {timeZone:'Europe/Paris'})) {
+    const account = userRef;
+    if (!account || !chargementReussi || !Array.isArray(rows) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw Error('Planning indisponible pour cet import.');
+    const {reconcilePlanity} = await import('./modules/planity-planning.mjs');
+    if (account !== userRef) throw Error('Session modifiée.');
+    ensureJournalData();
+    const previous = DB.journal.planning[day] || [];
+    const next = reconcilePlanity(previous, rows, genId);
+    if (JSON.stringify(next) !== JSON.stringify(previous)) {
+      DB.journal.planning[day] = next;
+      if (!await sauvegarderChampSeul('journal', JSON.stringify(DB.journal))) {
+        if (account === userRef && DB.journal.planning[day] === next) DB.journal.planning[day] = previous;
+        throw Error('Le planning n’a pas pu être enregistré. Réessaie l’import.');
+      }
+    }
+    if (account !== userRef) return;
+    window.dispatchEvent(new Event('emma:planity-updated'));
+    await synchroniserNotificationsPlanningEmma(day);
+  };
   Promise.all([homeModule, glowModule]).then(([home, glow]) => {
     const oldPlanning = renderHubPlanningMini;
     const oldJournalDay = renderJAujourdhui;
     const oldNutrition = renderGlowNutrition;
     const oldHistory = renderHistoriqueNutritionGlow;
-    const syncPlanity = syncAgendaVersJournal;
+
     const mounted = new WeakMap();
     const refresh = () => {
       if (document.getElementById('hubPage')?.style.display === 'flex' ||
@@ -204,22 +223,19 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
         confirm.disabled = true;
         close.disabled = true;
         try {
+          const {reconcilePlanity} = await import('./modules/planity-planning.mjs');
+          const days = new Map();
+          for (const {row, check} of reviewed) {
+            if (!check.checked) continue;
+            if (!days.has(row.date)) days.set(row.date, []);
+            days.get(row.date).push({...row, praticien:'Emma', heure_debut:row.debut, heure_fin:row.fin});
+          }
           await saveJournalAfter(() => {
             const previous = new Map();
             const journal = DB.journal;
-            for (const {row, check} of reviewed) {
-              if (!check.checked) continue;
-              const existing = journal.planning[row.date] || [];
-              const name = row.nom.trim() + (row.prestation ? ' — ' + row.prestation : '');
-              if (existing.some(item => (item.source === 'planity' || item.typeElement === 'planity') && item.heureDebut === row.debut &&
-                item.heureFin === row.fin &&
-                normaliserNomRoutineEmma((item.customNom || item.nom || '').split(' — ')[0]) ===
-                  normaliserNomRoutineEmma(row.nom))) continue;
-              if (!previous.has(row.date)) previous.set(row.date, journal.planning[row.date]);
-              journal.planning[row.date] = [...existing, {
-                id:genId(), nom:name, customNom:name, heureDebut:row.debut, heureFin:row.fin,
-                duree:strToMin(row.fin)-strToMin(row.debut), source:'planity', verrouille:true,
-              }];
+            for (const [day, rows] of days) {
+              previous.set(day, journal.planning[day]);
+              journal.planning[day] = reconcilePlanity(journal.planning[day] || [], rows, genId);
             }
             return () => previous.forEach((blocks, date) => {
               if (blocks) journal.planning[date] = blocks;
@@ -477,7 +493,7 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
       if (empty?.textContent.trim() === 'Rien fait cette semaine') empty.remove();
     };
 
-    syncAgendaVersJournal = async function () { await syncPlanity(); refresh(); };
+    window.addEventListener('emma:planity-updated', refresh);
     ouvrirMaisonDepuisHub = () => {
       goHub();
       document.getElementById('hub-planning-mini')?.querySelector('[data-open-quiz]')?.click();

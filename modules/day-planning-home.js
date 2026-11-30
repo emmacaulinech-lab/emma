@@ -453,8 +453,40 @@ export function mountPlanningWorkspace(container, bridge) {
       button(wrap, 'Importer Planity', () => bridge.importPlanity(date))
     }
     const signals = new Map()
-    for (const task of recurringSuggestions(date).slice(0, 3)) {
-      const label = add(wrap, 'label', task.title + ' ')
+    const settings = dayState(date)
+    const yesterday = dateOffset(date, -1)
+    const eligible = planningCandidates(homeTasks.map(task => task.id)).filter(task =>
+      !state.pending[task.id] && canBookOnDay(task, date) && !hasUpcomingBooking(task.id) &&
+      (lastRecurringCompletion(task.id) || '') < yesterday && !state.days[yesterday]?.skip?.includes(task.id))
+    const offset = eligible.length ? Math.floor(Date.parse(date + 'T12:00:00Z') / 86400000) * 3 % eligible.length : 0
+    const askedYesterday = state.days[yesterday]?.quizAsked || []
+    const ordered = [...eligible.slice(offset), ...eligible.slice(0, offset)]
+      .sort((a,b) => Number(askedYesterday.includes(a.id)) - Number(askedYesterday.includes(b.id)))
+    const seen = settings.quizSeen || []
+    const fresh = ordered.filter(task => !seen.includes(task.id))
+    const questions = []
+    for (const task of fresh) {
+      if (!questions.some(other => other.room === task.room)) questions.push(task)
+      if (questions.length === 3) break
+    }
+    for (const task of fresh) {
+      if (questions.length === 3) break
+      if (!questions.includes(task)) questions.push(task)
+    }
+    const prompts = {
+      draps:'Les draps ou les taies sont-ils à changer ?', vasque:'Comment est le dessus de ta vasque ?',
+      douche:'La douche a-t-elle besoin d’un nettoyage complet ?', baignoire:'La baignoire a-t-elle besoin d’être nettoyée ?',
+      chambre:'Y a-t-il des vêtements à ranger dans la chambre ?', 'sol-chambre':'Le sol de la chambre a-t-il besoin d’être nettoyé ?',
+      poussiere:'Vois-tu de la poussière sur les meubles de la chambre ?', 'entretien-chambre':'Le dessous du lit ou le panier des chiens a-t-il besoin d’un nettoyage ?',
+      coiffeuse:'Ta coiffeuse ou tes accessoires ont-ils besoin d’être rangés ?', 'surfaces-cuisine':'Y a-t-il des traces sur les poignées ou les façades de la cuisine ?',
+      'lave-vaisselle':'Le lave-vaisselle est-il à vider ?', four:'L’intérieur du four est-il à nettoyer ?',
+      frigo:'Y a-t-il des étagères du frigo à nettoyer ?', canape:'Y a-t-il des poils de chien à retirer du canapé ?',
+      'surfaces-salon':'La table ou les étagères du salon sont-elles encombrées ?', 'sol-salon':'Le sol du salon a-t-il besoin d’être lavé ?',
+      entree:'Y a-t-il des chaussures ou des vestes à ranger dans l’entrée ?', 'sol-entree':'Vois-tu des traces au sol dans l’entrée ?',
+      retouches:'Le miroir ou la vitre de douche ont-ils des traces ?'
+    }
+    for (const task of questions) {
+      const label = add(wrap, 'label', (prompts[task.id] || task.title + ' aujourd’hui ?') + ' ')
       const select = document.createElement('select')
       const options = task.id === 'vasque' ? [['', 'Choisir'], ['yes', 'Encombré'], ['traces', 'Encombré avec des traces'], ['no', 'En ordre']] :
         [['', 'Choisir'], ['yes', 'À faire'], ['no', 'Ça peut attendre']]
@@ -471,8 +503,8 @@ export function mountPlanningWorkspace(container, bridge) {
       checks.push([task, input(details, task.room + ' · ' + task.title, 'checkbox')])
     }
     add(wrap, 'p', 'Indique ce qui est à faire, puis choisis un créneau proposé.')
-    const view = button(wrap, 'Voir les créneaux', async () => {
-      view.disabled = true
+    function keepAnswers() {
+      settings.quizAsked = [...new Set([...(settings.quizAsked || []), ...signals.keys()])]
       for (const [id, select] of signals) {
         if (select.value === 'no') {
           delete state.pending[id]
@@ -481,6 +513,19 @@ export function mountPlanningWorkspace(container, bridge) {
         } else if (select.value) state.pending[id] = select.value
       }
       for (const [task, checkbox] of checks) if (checkbox.checked) state.pending[task.id] ||= true
+    }
+    if (eligible.length > questions.length) button(wrap, 'Autres questions', () => {
+      keepAnswers()
+      const asked = [...new Set([...seen, ...signals.keys()])]
+      settings.quizSeen = ordered.some(task => !asked.includes(task.id) && !state.pending[task.id] && !settings.skip?.includes(task.id))
+        ? asked : [...signals.keys()]
+      save()
+      if (quizReady) makeProposals()
+      render()
+    })
+    const view = button(wrap, 'Voir les créneaux', async () => {
+      view.disabled = true
+      keepAnswers()
       quizReady = true
       state.quizStart = date
       save()

@@ -10,6 +10,28 @@ import { mountPlanningWorkspace, readDayAppointments } from '../modules/day-plan
 import { completeNutritionQuantities, mountNutritionAdvice, selectSport } from '../modules/day-planning-glow.js'
 import { makeCalendarHandler } from '../netlify/functions/calendrier-emma.mjs'
 
+import { reconcilePlanity } from '../modules/planity-planning.mjs'
+
+test('réimport Planity partiel : déplacements, doublons, deux soins pour une cliente et rendez-vous personnels', () => {
+  let seq = 0
+  const id = () => 'rdv-' + ++seq
+  const row = (nom, heure_debut, heure_fin, prestation = 'Remplissage') =>
+    ({praticien:'EMMA', nom, heure_debut, heure_fin, prestation})
+  const manual = {id:'perso', nom:'Colis', rendezVous:true}
+  const before = reconcilePlanity([manual], [
+    row('Léa','9:00','10:00'), row('Léa','14:00','14:30','Dépose'), row('Ana','11:00','12:00')
+  ], id)
+  const updated = [row('LÉA','10:00','11:00'), row('Léa','14:00','14:45','Dépose'),
+    row('Léa','14:00','14:45','Dépose'), {...row('Autre','10:00','11:00'),praticien:'Marie'}]
+  const after = reconcilePlanity([...before,{...before[1],id:'copie'}],updated,id)
+  assert.deepEqual(after.map(b => b.id), before.map(b => b.id))
+  assert.equal(after[1].heureDebut,'10:00')
+  assert.equal(after[2].duree,45)
+  assert.equal(after[0],manual)
+  assert.equal(after[3],before[3])
+  assert.deepEqual(reconcilePlanity(after,updated,id),after)
+})
+
 test('routine de 70 minutes, réveil anticipé et coucher à cheval sur minuit', () => {
   const result = buildMorning({ firstAppointmentStart: 540, actualWake: 420 })
   assert.equal(result.wake, 440)
@@ -79,6 +101,33 @@ test('le quiz ignore les tâches déjà prévues et replace en priorité un cré
   const newBlock = proposed.find(node => node.textContent.includes('Ranger ou dépoussiérer les surfaces'))
   assert.match(missedBlock.textContent, new RegExp(tomorrow + ' · 10:10'))
   assert.match(newBlock.textContent, new RegExp(tomorrow + ' · 10:20'))
+})
+
+test('le quiz change de questions, garde une réponse et varie aussi le lendemain', t => {
+  t.mock.timers.enable({apis:['Date'], now:new Date(2026, 10, 25, 10)})
+  const dom = new JSDOM('<main></main>', {url:'http://localhost'})
+  globalThis.document = dom.window.document
+  globalThis.localStorage = dom.window.localStorage
+  const root = document.querySelector('main')
+  const bridge = {uid:'quiz-rotation', journal:()=>({}), planning:()=>[], formations:()=>[], sport:()=>({label:'Sport'})}
+  const click = title => [...root.querySelectorAll('button')].find(btn => btn.textContent === title).click()
+  const questions = () => [...root.querySelectorAll('label select')].filter(el => [...el.options].some(o => o.value === 'yes'))
+  const titles = () => questions().map(el => el.parentNode.firstChild.textContent.trim())
+  mountPlanningWorkspace(root, bridge)
+  click('Préparer ma journée')
+  const first = titles()
+  assert.equal(first.length, 3)
+  questions()[0].value = 'yes'
+  click('Autres questions')
+  assert(titles().every(title => !first.includes(title)))
+  const saved = JSON.parse(localStorage.getItem('emma:planning-v1:quiz-rotation'))
+  assert.equal(Object.keys(saved.pending).length, 1)
+  t.mock.timers.setTime(new Date(2026, 10, 26, 10).valueOf())
+  mountPlanningWorkspace(root, bridge)
+  click('Préparer ma journée')
+  assert.equal(titles().length, 3)
+  assert(titles().every(title => !first.includes(title)))
+  dom.window.close()
 })
 
 test('les draps faits hier restent absents du quiz et des créneaux avant trois jours', async t => {

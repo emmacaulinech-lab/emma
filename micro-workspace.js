@@ -77,6 +77,12 @@
   };
   window.emmaMicroOwner=owner;
   currentUser=user;
+  syncAgendaVersJournal=async function(){
+    if(testMode) return;
+    if(window.parent.emmaMicroSession().user?.uid!==user.uid) throw Error('Session modifiée.');
+    const day=document.getElementById('agenda-date')?.value||new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
+    await window.parent.syncAgendaVersJournal(agendaData,day);
+  };
   const back=app.querySelector('.hdr .logout-btn');
   back.textContent='← SAS';
   back.onclick=()=>window.parent.fermerComptaMicro();
