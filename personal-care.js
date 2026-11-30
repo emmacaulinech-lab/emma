@@ -70,6 +70,7 @@
     if(loading?.account===account) return loading.promise;
     owner=account;
     state=null;
+    boardStickers.clear();
     const pending={account,promise:null};
     pending.promise=(async()=>{
       try{
@@ -126,16 +127,16 @@
     finally{busy=false;}
   }
 
-  function miniPhoto(file){
+  function miniPhoto(file, preserveTransparency=false){
     if(!file||!file.size) return Promise.resolve('');
     return new Promise((resolve,reject)=>{
       const image=new Image(), source=URL.createObjectURL(file);
       image.onload=()=>{
         URL.revokeObjectURL(source);
-        const scale=Math.min(1,900/Math.max(image.width,image.height));
+        const scale=Math.min(1,(preserveTransparency?420:900)/Math.max(image.width,image.height));
         const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
         canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
-        resolve(canvas.toDataURL('image/jpeg',.78));
+        resolve(preserveTransparency?canvas.toDataURL('image/png'):canvas.toDataURL('image/jpeg',.78));
       };
       image.onerror=()=>{URL.revokeObjectURL(source);reject(Error('Image illisible. Essaie un fichier JPEG ou PNG.'));};
       image.src=source;
@@ -252,7 +253,7 @@
         const date=values.get('date'), period=date.slice(0,7), amount=cents(values.get('amount')), name=values.get('name').trim();
         if(!name||!Number.isSafeInteger(amount)||amount<=0) throw Error('Vérifie le libellé et le montant.');
         const identifier=id();
-        const image=pleasure?await miniPhoto(values.get('photo')):'';
+        const image=pleasure?await miniPhoto(values.get('photo'),true):'';
         const photo=image?identifier:wish?.photo||'';
         const imageUrl=image?'':url(values.get('imageUrl'));
         await save(data=>{
@@ -393,20 +394,122 @@
     for(const image of main.querySelectorAll('[data-photo]')) observer.observe(image);
   }
 
+  const boardStickers=new Map();
+  const boardModule=()=>import('./modules/vision-board.mjs');
+  const hasBoardPhoto=card=>card.photo||url(card.imageUrl);
+  const boardCards=()=>board==='wishes'
+    ?state.wishes.slice().sort((a,b)=>Number(b.priority)-Number(a.priority)||a.amount-b.amount)
+    :state.entries.filter(item=>item.kind==='pleasure'&&item.show).slice().reverse();
+
+  function boardSticker(card, engine, account){
+    const cacheKey=JSON.stringify([currentUser.uid, card.id, card.photo, card.imageUrl]);
+    if(!boardStickers.has(cacheKey)){
+      if(boardStickers.size>=64) boardStickers.delete(boardStickers.keys().next().value);
+      const request=(async()=>{
+        const image=card.photo
+          ?(await account.collection('modules').doc('personalCarePhoto-'+card.photo).get()).data()?.data
+          :url(card.imageUrl);
+        if(!image) throw Error('Ajoute une photo à cette envie.');
+        const server=location.hostname.endsWith('emmacaulinech.netlify.app')?location.origin:'https://emmacaulinech.netlify.app';
+        return engine.cutout(image,server);
+      })().catch(error=>{boardStickers.delete(cacheKey);throw error;});
+      boardStickers.set(cacheKey,request);
+    }
+    return boardStickers.get(cacheKey);
+  }
+
+  async function prepareBoard(node, cards){
+    const account=owner;
+    const engine=await boardModule();
+    const stickers=cards.filter(hasBoardPhoto);
+    const pages=Math.max(1,Math.ceil(stickers.length/6));
+    const art=node.querySelector('.care-collage');
+    const caption=node.querySelector('[data-collage-status]');
+    art.innerHTML=Array.from({length:pages},(_,page)=>{
+      const layout=engine.composition(stickers.slice(page*6,page*6+6),page);
+      return `<div class="care-collage-page">${layout.scenes.map(({x,y,w,h,name})=>
+        `<img class="care-collage-scene" src="${engine.sceneSource(name)}" alt="" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%">`).join('')}
+        ${layout.stickers.map(({card,x,y,size,angle})=>
+        `<button hidden type="button" class="care-sticker" data-action="board-card:${escape(card.id)}" aria-label="${escape(card.name)}" style="left:${x}%;top:${y}%;--size:${size}cqw;--angle:${angle}deg"><img alt=""></button>`).join('')}</div>`;
+    }).join('');
+    const tiles=[...art.querySelectorAll('.care-sticker')];
+    const results=[];
+    for(let offset=0;offset<stickers.length;offset+=4){
+      if(!node.isConnected||account!==userRef) return [];
+      const batch=await Promise.all(stickers.slice(offset,offset+4).map(async (card,index)=>{
+        try{
+          const source=await boardSticker(card,engine,account);
+          if(!node.isConnected||account!==userRef) return null;
+          const tile=tiles[offset+index];
+          tile.querySelector('img').src=source;
+          tile.hidden=false;
+          return {card,source};
+        }catch{return null;}
+      }));
+      results.push(...batch.filter(Boolean));
+    }
+    if(node.isConnected&&account===userRef){
+      // Keep the artwork compact if a retailer blocks one or more photos.
+      art.querySelectorAll('.care-collage-page').forEach((page,index)=>{
+        if(index&& !page.querySelector('.care-sticker:not([hidden])')) page.remove();
+      });
+      const missing=cards.length-results.length;
+      caption.textContent=missing?`${missing} ${missing===1?'article à compléter':'articles à compléter'} · Ouvre la liste sous le collage pour ajouter ou changer une photo.`:'';
+    }
+    return results;
+  }
+
   function renderBoard(){
     const funds=budget(state,iso().slice(0,7));
-    const current=state.wishes.slice().sort((a,b)=>Number(b.priority)-Number(a.priority)||a.amount-b.amount);
-    const suggestion=current.find(item=>item.amount>0&&item.amount<=funds.available);
-    const cards=board==='wishes'?current:state.entries.filter(item=>item.kind==='pleasure'&&item.show).slice().reverse();
+    const suggestion=state.wishes.find(item=>item.amount>0&&item.amount<=funds.available);
+    const cards=boardCards();
     main.innerHTML=`<div class="care-golden"><div class="care-heading"><div><h3>Vision board</h3>
       <p>${money(Math.max(0,funds.amounts.plaisir))} du mois + ${money(Math.max(0,funds.reserve))} d’épargne</p>
       <strong class="care-budget-number">${money(funds.available)}</strong></div>${button('wish','+ Ajouter une envie',true)}</div>
       ${suggestion?`<p class="care-suggestion">${escape(suggestion.name)} rentre dans ton budget. Il te resterait ${money(funds.available-suggestion.amount)}.</p>`:''}
       <div class="care-toolbar">${button('show-wishes','Mes envies',board==='wishes')}${button('show-purchases','Mes plaisirs',board!=='wishes')}${button('pleasure','Je me suis fait plaisir')}</div>
-      ${cards.length?`<div class="care-mosaic">${cards.map(card=>`<button type="button" class="care-mosaic-tile" data-action="board-card:${escape(card.id)}" aria-label="${escape(card.name)}">
-        ${cardPhoto(card)||`<span class="care-mosaic-placeholder">${escape(card.name)}</span>`}
-      </button>`).join('')}</div>`:'<p>Les photos que tu ajoutes apparaîtront ici.</p>'}</div>`;
-    hydratePhotos();
+      <div class="care-toolbar care-collage-actions">
+        <button type="button" data-cutout>${board==='wishes'?'Détourer et placer mes envies':'Détourer et placer mes plaisirs'}</button>
+        <label>Fond d’écran <select aria-label="Format du fond d’écran"><option>iPhone</option><option>iPad</option><option>MacBook</option></select></label>
+        <button type="button" data-wallpaper>Télécharger</button>
+      </div>
+      <p data-collage-status role="status"></p><div class="care-collage" aria-label="Collage photo"></div>
+      ${cards.length?`<details class="care-board-list"><summary>${board==='wishes'?'Liste de mes envies':'Liste de mes plaisirs'} · ${cards.length}</summary><ul>${cards.map(card=>
+        `<li>${button('board-card:'+card.id,card.name)}${card.amount? `<span>${money(card.amount)}</span>`:''}</li>`).join('')}</ul></details>`:''}</div>`;
+    const node=main.firstElementChild;
+    const caption=node.querySelector('[data-collage-status]');
+    const cut=node.querySelector('[data-cutout]'), download=node.querySelector('[data-wallpaper]');
+    let prepared;
+    const prepare=()=>{
+      cut.disabled=true;
+      caption.textContent=cards.some(hasBoardPhoto)?'Préparation du collage…':'';
+      prepared=prepareBoard(node,cards).catch(error=>{
+        caption.textContent=error.message;
+        return [];
+      }).finally(()=>{cut.disabled=false;});
+    };
+    cut.onclick=prepare;
+    download.onclick=async()=>{
+      download.disabled=true;
+      download.textContent='Création…';
+      try{
+        const device=node.querySelector('select').value;
+        const images=await prepared;
+        if(!node.isConnected||owner!==userRef) return;
+        const blob=await (await boardModule()).wallpaper(device,images);
+        if(!node.isConnected||owner!==userRef) return;
+        const href=URL.createObjectURL(blob);
+        const link=document.createElement('a');
+        link.href=href;
+        link.download='Vision-board-'+device+'.jpg';
+        node.append(link);
+        link.click();
+        link.remove();
+        setTimeout(()=>URL.revokeObjectURL(href),30000);
+      }catch(error){caption.textContent=error.message;}
+      finally{download.disabled=false;download.textContent='Télécharger';}
+    };
+    prepare();
   }
 
   function renderBoardCard(card){
@@ -419,7 +522,7 @@
       ${wish&&card.amount>funds.available?`<p>Il te manque ${money(card.amount-funds.available)}</p>`:''}
       <div class="care-toolbar">${card.link?`<a href="${escape(url(card.link))}" target="_blank" rel="noopener">Voir le produit ↗</a>`:''}
       ${wish?button('buy:'+card.id,'J’ai acheté',true)+button('priority:'+card.id,card.priority?'♥ Prioritaire':'♡ Priorité')+button('wish-reminder:'+card.id,'Rappel Apple'):''}</div>
-      <details><summary>Options</summary>${wish?button('wish-photo:'+card.id,'Modifier la photo'):''}
+      <details><summary>Options</summary>${button('wish-photo:'+card.id,hasBoardPhoto(card)?'Modifier la photo':'Ajouter une photo')}
       ${card.photo||card.imageUrl?button('remove-photo:'+card.id,'Retirer la photo'):''}${button('remove-card:'+card.id,'Retirer du mur')}</details></div></div>`;
     hydratePhotos();
     main.querySelector('h3')?.focus();
@@ -454,12 +557,12 @@
   function wishPhotoForm(wish){
     const node=form('Modifier la photo', '<p>'+escape(wish.name)+'</p>'+photoField+
       field('Adresse de l’image','externalPhoto','url',wish.imageUrl),async values=>{
-      const file=values.get('photo'), image=await miniPhoto(file);
+      const file=values.get('photo'), image=await miniPhoto(file,true);
       const source=url(values.get('externalPhoto'));
       if(!image&&!source.startsWith('https://')) throw Error('Ajoute une photo ou une adresse HTTPS.');
       const photoId=image?id():'';
       await save(data=>{
-        const item=data.wishes.find(card=>card.id===wish.id);
+        const item=data.wishes.find(card=>card.id===wish.id)||data.entries.find(card=>card.id===wish.id&&card.kind==='pleasure');
         if(!item) throw Error('Cette envie a été retirée.');
         item.photo=photoId;
         item.imageUrl=image?'':source;
@@ -481,7 +584,7 @@
 
   function wishForm(product){
     const node=form('Ajouter une envie',field('Nom','name','text',product?.name||'','required maxlength="160"')+field('Prix (€)','amount','number','',(product?'':'required ')+'min=".01" step=".01"')+photoField+productLinkField('Lien d’achat',product?.link)+'<label class="care-check"><input type="checkbox" name="priority"> Envie prioritaire</label>',async values=>{
-      const identifier=id(), image=await miniPhoto(values.get('photo'));
+      const identifier=id(), image=await miniPhoto(values.get('photo'),true);
       const name=values.get('name').trim(), amount=cents(values.get('amount'));
       if(!name||amount<0||(!product&&!amount)||!Number.isSafeInteger(amount)) throw Error('Vérifie le nom et le prix.');
       await save(data=>{
@@ -821,7 +924,7 @@
     }
     if(name==='board-back'){
       renderBoard();
-      [...main.querySelectorAll('.care-mosaic-tile')].find(tile=>tile.dataset.action==='board-card:'+key)?.focus();
+      main.querySelector('.care-board-list summary')?.focus();
       return;
     }
     if(name==='done') return confirmRoutine(state.routines.find(item=>item.id===key));
@@ -841,7 +944,10 @@
     if(actions[name]){actions[name]();return;}
     if(name==='edit-product') return productForm(state.products.find(item=>item.id===key));
     const wish=state.wishes.find(item=>item.id===key);
-    if(name==='wish-photo'&&wish) return wishPhotoForm(wish);
+    if(name==='wish-photo'){
+      const card=wish||state.entries.find(item=>item.id===key&&item.kind==='pleasure');
+      if(card) return wishPhotoForm(card);
+    }
     if(name==='buy'&&wish) return expenseForm('pleasure',{},wish);
     if(name==='priority') return save(data=>{const item=data.wishes.find(row=>row.id===key);if(item)item.priority=!item.priority;});
     if(name==='remove-photo'||name==='remove-card') return save(data=>{
