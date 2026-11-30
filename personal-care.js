@@ -427,18 +427,18 @@
     bindProductLink(node,product.imageUrl);
   }
 
-  function normalizeProducts(records){
+  function normalizeProducts(records,withPhotos=false){
     if(!Array.isArray(records)) throw Error('Le fichier doit contenir une liste de produits.');
     return records.slice(0,100).filter(item=>typeof item?.name==='string'&&item.name.trim()).map(item=>({
       id:id(),name:item.name.trim().slice(0,160),category:productCategories.includes(item.category)?item.category:'À préciser',
-      use:String(item.use||'').slice(0,300),ingredients:String(item.ingredients||'').slice(0,3500),link:url(item.link),photo:''
+      use:String(item.use||'').slice(0,300),ingredients:String(item.ingredients||'').slice(0,3500),link:url(item.link),photo:'',imageUrl:withPhotos&&url(item.imageUrl).startsWith('https://')?url(item.imageUrl).slice(0,2000):''
     }));
   }
 
   function reviewProducts(records,image=''){
     const photo=image?id():'';
     if(!records.length) throw Error('Aucun produit lisible.');
-    const node=form('Confirmer les produits',(image?'<p>La photo d’origine sera liée aux produits que tu confirmes.</p><img alt="Photo analysée" style="max-width:220px;border-radius:10px" src="'+image+'">':'')+records.map((item,index)=>`<div class="care-card"><label class="care-check">
+    const node=form('Confirmer les produits',(image?'<p>La photo d’origine sera liée aux produits que tu confirmes.</p><img alt="Photo analysée" style="max-width:220px;border-radius:10px" src="'+image+'">':'')+records.map((item,index)=>`<div class="care-card">${item.imageUrl?'<img src="'+escape(item.imageUrl)+'" alt="Photo du produit" loading="lazy" referrerpolicy="no-referrer" style="width:100px;height:100px;object-fit:contain;border-radius:8px">':''}<label class="care-check">
       <input type="checkbox" name="chosen" value="${index}" checked> Ajouter ce produit</label>
       ${field('Référence','name-'+index,'text',item.name,'maxlength="160"')}
       <label>Ingrédients visibles<textarea name="ingredients-${index}" maxlength="3500">${escape(item.ingredients)}</textarea></label></div>`).join(''),values=>save(data=>{
@@ -462,7 +462,7 @@
           const image=importing?'':await miniPhoto(file);
           const records=importing?JSON.parse(await file.text()):await vision(image,
             'Identifie uniquement les références cosmétiques lisibles. Renvoie un tableau de {name,category,use,ingredients,link}. Pour ingredients, transcris seulement une liste INCI visible. N’invente ni ingrédients ni URL. Indique dans name lorsqu’une référence est incertaine.');
-          reviewProducts(normalizeProducts(Array.isArray(records)?records:records.products),image);
+          reviewProducts(normalizeProducts(Array.isArray(records)?records:records.products,importing),image);
         }finally{status.textContent='';}
       });
   }
