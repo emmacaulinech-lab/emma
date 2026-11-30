@@ -403,14 +403,26 @@
       <strong class="care-budget-number">${money(funds.available)}</strong></div>${button('wish','+ Ajouter une envie',true)}</div>
       ${suggestion?`<p class="care-suggestion">${escape(suggestion.name)} rentre dans ton budget. Il te resterait ${money(funds.available-suggestion.amount)}.</p>`:''}
       <div class="care-toolbar">${button('show-wishes','Mes envies',board==='wishes')}${button('show-purchases','Mes plaisirs',board!=='wishes')}${button('pleasure','Je me suis fait plaisir')}</div>
-      <div class="care-gallery">${cards.map(card=>`<article class="care-tile">
-      ${cardPhoto(card)||'<div class="care-photo-placeholder" aria-hidden="true">♡</div>'}
-      <div><div class="care-heading"><strong>${escape(card.name)}</strong><span>${card.amount>0?money(card.amount):'Prix à renseigner'}</span></div>
-      ${board==='wishes'&&card.amount>funds.available?`<p>Il te manque ${money(card.amount-funds.available)}</p>`:''}
-      <div class="care-toolbar">${card.link?`<a href="${escape(url(card.link))}" target="_blank" rel="noopener">Voir le produit ↗</a>`:''}
-      ${board==='wishes'?button('buy:'+card.id,'J’ai acheté',true)+button('priority:'+card.id,card.priority?'♥ Prioritaire':'♡ Priorité')+button('wish-reminder:'+card.id,'Rappel Apple'):''}
-      <details><summary>Options</summary>${card.photo||card.imageUrl?button('remove-photo:'+card.id,'Retirer la photo'):''}${board==='wishes'?button('wish-photo:'+card.id,'Modifier la photo'):''}${button('remove-card:'+card.id,'Retirer du mur')}</details></div></div></article>`).join('')||'<p>Les photos que tu ajoutes apparaîtront ici.</p>'}</div></div>`;
+      ${cards.length?`<div class="care-mosaic">${cards.map(card=>`<button type="button" class="care-mosaic-tile" data-action="board-card:${escape(card.id)}" aria-label="${escape(card.name)}">
+        ${cardPhoto(card)||`<span class="care-mosaic-placeholder">${escape(card.name)}</span>`}
+      </button>`).join('')}</div>`:'<p>Les photos que tu ajoutes apparaîtront ici.</p>'}</div>`;
     hydratePhotos();
+  }
+
+  function renderBoardCard(card){
+    const wish=board==='wishes';
+    const funds=budget(state,iso().slice(0,7));
+    main.innerHTML=`<div class="care-board-detail care-card">
+      ${button('board-back:'+escape(card.id),'← Vision board')}
+      ${cardPhoto(card)||'<div class="care-photo-placeholder" aria-hidden="true">♡</div>'}
+      <div><h3 tabindex="-1">${escape(card.name)}</h3><strong>${card.amount>0?money(card.amount):'Prix à renseigner'}</strong>
+      ${wish&&card.amount>funds.available?`<p>Il te manque ${money(card.amount-funds.available)}</p>`:''}
+      <div class="care-toolbar">${card.link?`<a href="${escape(url(card.link))}" target="_blank" rel="noopener">Voir le produit ↗</a>`:''}
+      ${wish?button('buy:'+card.id,'J’ai acheté',true)+button('priority:'+card.id,card.priority?'♥ Prioritaire':'♡ Priorité')+button('wish-reminder:'+card.id,'Rappel Apple'):''}</div>
+      <details><summary>Options</summary>${wish?button('wish-photo:'+card.id,'Modifier la photo'):''}
+      ${card.photo||card.imageUrl?button('remove-photo:'+card.id,'Retirer la photo'):''}${button('remove-card:'+card.id,'Retirer du mur')}</details></div></div>`;
+    hydratePhotos();
+    main.querySelector('h3')?.focus();
   }
 
   function purchaseReminderURL(name, day, time, now=Date.now()){
@@ -801,6 +813,17 @@
     const action=event.target.closest('[data-action]')?.dataset.action;
     if(!action||!state||busy) return;
     const [name,key]=action.split(':');
+    if(name==='board-card'){
+      const cards=board==='wishes'?state.wishes:state.entries;
+      const card=cards.find(item=>item.id===key);
+      if(card) renderBoardCard(card);
+      return;
+    }
+    if(name==='board-back'){
+      renderBoard();
+      [...main.querySelectorAll('.care-mosaic-tile')].find(tile=>tile.dataset.action==='board-card:'+key)?.focus();
+      return;
+    }
     if(name==='done') return confirmRoutine(state.routines.find(item=>item.id===key));
     if(name==='product-reminder'||name==='wish-reminder'){
       const collection=name==='product-reminder'?state.products:state.wishes;
