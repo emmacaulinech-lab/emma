@@ -1,0 +1,772 @@
+(function mountPersonalCare(){
+  'use strict';
+  const monthsTarget=200000;
+  const fixedDefaults=[
+    ['Apple Music',1099],['ChatGPT',2300],['Carte bancaire',1220],['Netflix',2198],
+    ['iCloud',999],['Assurance moyens de paiement (à confirmer)',300],
+    ['Crédit voiture',28203,'2027-02'],['MacBook',3883,'2027-11'],['iPhone',5538,'2028-03'],
+    ['Assurance voiture',15095],['SFR téléphone',1895],['SFR box',2399],['HBO',1099],
+    ['Mutuelle',0],['Prévoyance',0]
+  ].map(([name,amount,end],i)=>({id:String(i),name,amount,end:end||''}));
+  const envelopes=[['courses','Courses',26],['essence','Essence',15],['chiens','Skyla & Madara',15],
+    ['generale','Épargne générale',20],['imprevus','Imprévus perso',12],['plaisir','Plaisir du mois',12]];
+  const names=Object.fromEntries([...envelopes.map(([id,name])=>[id,name]),['reserve','Épargne plaisir'],['veto','Épargne Skyla & Madara']]);
+  const defaults=()=>({fixed:fixedDefaults,weights:Object.fromEntries(envelopes.map(([id,,weight])=>[id,weight])),
+    entries:[],products:[],wishes:[],routines:[],careLog:[],closed:{}});
+  const iso=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
+  const money=value=>new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format(value/100);
+  const cents=value=>Math.round(Number(value)*100);
+  const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+  const url=value=>{try{const parsed=new URL(value);return ['http:','https:'].includes(parsed.protocol)?parsed.href:'';}catch{return '';}};
+  const id=()=>crypto.randomUUID();
+  const sum=items=>items.reduce((total,item)=>total+item.amount,0);
+  const sections=['Vision board','Aujourd’hui','Mes routines','Mes produits','Mon budget'];
+  const host=document.createElement('section');
+  host.className='care-workspace';
+  host.hidden=true;
+  host.setAttribute('aria-labelledby','perso-title');
+  host.innerHTML='<header><button type="button" data-close>← Retour</button><h2 id="perso-title" tabindex="-1">PERSO - Budget & Soins ♡</h2></header><nav aria-label="Budget et soins personnels"></nav><p data-status role="status"></p><main></main>';
+  document.body.append(host);
+  const main=host.querySelector('main'), nav=host.querySelector('nav'), status=host.querySelector('[data-status]');
+  let state=null, owner=null, busy=false, active='Vision board', month=iso().slice(0,7), board='wishes';
+  let loading;
+  function refreshDashboard(){
+    const preview=document.querySelector('.care-dashboard-card p');
+    if(preview&&state) preview.textContent='Plaisir disponible · '+money(budget(state,iso().slice(0,7)).available);
+  }
+  const doc=()=>owner.collection('modules').doc('personalCare');
+  const relation=(entry,key)=>entry.parts?.filter(part=>part.key===key).reduce((n,p)=>n+p.amount,0)||0;
+
+  function budget(data, period){
+    const items=data.entries.filter(item=>item.date.startsWith(period+'-'));
+    const income=sum(items.filter(item=>item.kind==='income'));
+    const fixed=sum(data.fixed.filter(item=>!item.end||item.end>=period));
+    const base=Math.max(0,Math.min(income,monthsTarget)-fixed);
+    const extra=Math.max(0,income-monthsTarget);
+    let unassigned=base;
+    const amounts=Object.fromEntries(envelopes.map(([key],index)=>{
+      const amount=index===envelopes.length-1?unassigned:Math.floor(base*data.weights[key]/100);
+      unassigned-=amount;
+      return [key,amount-items.reduce((n,item)=>n+relation(item,key),0)];
+    }));
+    const earlier=data.entries.filter(item=>item.date.slice(0,7)<=period);
+    const rollovers=Object.entries(data.closed).filter(([key])=>key<period).map(([,value])=>value);
+    const pastMonths=[...new Set(earlier.filter(item=>item.kind==='income').map(item=>item.date.slice(0,7)))];
+    const savedSurplus=pastMonths.reduce((n,key)=>n+Math.floor(Math.max(0,sum(earlier.filter(item=>item.kind==='income'&&item.date.startsWith(key+'-')))-monthsTarget)/2),0);
+    const reserve=savedSurplus+rollovers.reduce((n,item)=>n+item.pleasure,0)-earlier.reduce((n,item)=>n+relation(item,'reserve'),0);
+    const general=rollovers.reduce((n,item)=>n+item.general,0)+amounts.generale+Math.ceil(extra/2);
+    const dogs=rollovers.reduce((n,item)=>n+item.dogs,0)-earlier.reduce((n,item)=>n+relation(item,'veto'),0);
+    return {income,fixed,extra,amounts,reserve,general,dogs,available:Math.max(0,amounts.plaisir)+Math.max(0,reserve)};
+  }
+
+  async function load(){
+    const account=userRef;
+    if(!account||!currentUser||!chargementReussi) return false;
+    if(owner===account&&state) return true;
+    if(loading?.account===account) return loading.promise;
+    owner=account;
+    state=null;
+    const pending={account,promise:null};
+    pending.promise=(async()=>{
+      try{
+        const snapshot=await account.collection('modules').doc('personalCare').get();
+        if(account!==userRef||account!==owner) return false;
+        state={...defaults(),...snapshot.data()};
+        return true;
+      }catch(error){console.error(error);return false;}
+      finally{if(loading===pending) loading=null;}
+    })();
+    loading=pending;
+    return pending.promise;
+  }
+
+  async function open(section='Vision board',navigate=true){
+    if(!userRef||!currentUser||!chargementReussi){toast('Connecte-toi pour ouvrir PERSO');return;}
+    active=section;
+    const opening=host.hidden;
+    if(opening&&navigate&&location.hash!=='#perso') history.pushState({...history.state,emmaPerso:true},'','#perso');
+    host.hidden=false;
+    document.body.classList.add('care-page-open');
+    if(opening){
+      window.scrollTo(0,0);
+      host.querySelector('h2').focus({preventScroll:true});
+    }
+    status.textContent='Chargement…';
+    if(!await load()){status.textContent='Impossible de charger PERSO.';return;}
+    status.textContent='';
+    render();
+  }
+
+  async function save(update,photo){
+    if(!state||busy||owner!==userRef) return false;
+    busy=true;
+    status.textContent='Enregistrement…';
+    const account=owner, ref=doc();
+    try{
+      const next=await db.runTransaction(async transaction=>{
+        const previous=await transaction.get(ref);
+        if(account!==userRef) throw Error('Session modifiée.');
+        const draft={...defaults(),...previous.data()};
+        update(draft);
+        if(photo?.data) transaction.set(account.collection('modules').doc('personalCarePhoto-'+photo.id),{data:photo.data});
+        transaction.set(ref,draft);
+        return draft;
+      });
+      if(account!==userRef) return false;
+      state=next;
+      refreshDashboard();
+      status.textContent='';
+      if(!host.hidden) render();
+      return true;
+    }catch(error){status.textContent=error.message||'Enregistrement impossible.';return false;}
+    finally{busy=false;}
+  }
+
+  function miniPhoto(file){
+    if(!file||!file.size) return Promise.resolve('');
+    return new Promise((resolve,reject)=>{
+      const image=new Image(), source=URL.createObjectURL(file);
+      image.onload=()=>{
+        URL.revokeObjectURL(source);
+        const scale=Math.min(1,900/Math.max(image.width,image.height));
+        const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+        canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+        resolve(canvas.toDataURL('image/jpeg',.78));
+      };
+      image.onerror=()=>{URL.revokeObjectURL(source);reject(Error('Image illisible. Essaie un fichier JPEG ou PNG.'));};
+      image.src=source;
+    });
+  }
+
+  function parseVision(text){
+    const source=text.trim().replace(/^\uFEFF/,'');
+    const candidates=[source,...Array.from(source.matchAll(/\x60{3}(?:json)?\s*([\s\S]*?)\x60{3}/gi),match=>match[1])];
+    for(const opening of ['[','{']){
+      const start=source.indexOf(opening);
+      const end=source.lastIndexOf(opening==='['?']':'}');
+      if(start>=0&&end>start) candidates.push(source.slice(start,end+1));
+    }
+    for(const candidate of candidates){
+      try{
+        const value=JSON.parse(candidate);
+        if(value&&typeof value==='object') return value;
+      }catch{}
+    }
+    throw Error('L’IA a répondu dans un format illisible. Réessaie avec une photo où les références sont bien visibles.');
+  }
+
+  async function vision(data,prompt){
+    const key=localStorage.getItem('anthropic_key');
+    if(!key) throw Error('La clé IA est nécessaire pour analyser une image.');
+    const response=await fetchIAAvecLoaderEmma('https://api.anthropic.com/v1/messages',{
+      method:'POST',headers:{'Content-Type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:'claude-sonnet-4-6',max_tokens:2200,messages:[{role:'user',content:[
+        {type:'image',source:{type:'base64',media_type:'image/jpeg',data:data.split(',')[1]}},
+        {type:'text',text:prompt+' Réponds exclusivement en JSON.'}
+      ]}]})
+    });
+    const result=await response.json();
+    if(!response.ok) throw Error(result.error?.message||'Analyse indisponible.');
+    if(result.stop_reason==='max_tokens') throw Error('La réponse est trop longue. Essaie avec moins de produits sur la photo.');
+    return parseVision((result.content||[]).filter(part=>part.type==='text').map(part=>part.text||'').join('\n'));
+  }
+
+  const button=(action,label,primary=false)=>`<button type="button" class="${primary?'care-primary':''}" data-action="${action}">${label}</button>`;
+  const field=(label,name,type='text',value='',extra='')=>`<label>${label}<input name="${name}" type="${type}" value="${escape(value)}" ${extra}></label>`;
+  const options=values=>values.map(([key,label])=>`<option value="${escape(key)}">${escape(label)}</option>`).join('');
+  const photoField='<label>Photo<input name="photo" type="file" accept="image/*"></label>';
+  function form(title,markup,handler){
+    main.innerHTML=`<section class="care-card care-form"><h3>${title}</h3><form>${markup}
+      <footer>${button('back','Retour')}<button class="care-primary">Enregistrer</button></footer></form></section>`;
+    const node=main.querySelector('form');
+    node.onsubmit=async event=>{
+      event.preventDefault();
+      if(busy) return;
+      const submit=node.querySelector('footer button:last-child');
+      submit.disabled=true;
+      try{await handler(new FormData(node));}catch(error){status.textContent=error.message;}
+      finally{submit.disabled=false;}
+    };
+    return node;
+  }
+
+  function render(){
+    nav.innerHTML=sections.map(section=>`<button type="button" data-section="${section}" aria-pressed="${section===active}">${section}</button>`).join('');
+    if(active==='Mon budget') return renderBudget();
+    if(active==='Vision board') return renderBoard();
+    if(active==='Mes produits') return renderProducts();
+    if(active==='Mes routines') return renderRoutines();
+    renderToday();
+  }
+
+  function renderBudget(){
+    const funds=budget(state,month);
+    const closed=Boolean(state.closed[month]);
+    main.innerHTML=`<div class="care-toolbar">${field('Mois','month','month',month)}
+      ${button('income','+ Versement',true)}${button('expense','+ Dépense')}${button('scan','Scanner un ticket')}${button('pleasure','Je me suis fait plaisir')}</div>
+      <div class="care-metrics"><article><span>Versé ce mois</span><strong>${money(funds.income)}</strong></article>
+      <article><span>Charges fixes</span><strong>${money(funds.fixed)}</strong></article>
+      <article><span>Plaisir disponible</span><strong>${money(funds.available)}</strong></article></div>
+      <section class="care-card"><div class="care-heading"><h3>Mes enveloppes</h3>${button('weights','Modifier les %')}</div>
+      <div class="care-envelopes">${envelopes.filter(([key])=>key!=='generale').map(([key,label])=>`<div><span>${label}</span><strong>${money(funds.amounts[key])}</strong></div>`).join('')}</div></section>
+      <section class="care-card"><h3>Mes épargnes</h3><div class="care-envelopes">
+      ${[['Épargne générale',funds.general],['Épargne Skyla & Madara',funds.dogs],['Épargne plaisir',funds.reserve]].map(([label,amount])=>`<div><span>${label}</span><strong>${money(amount)}</strong></div>`).join('')}</div></section>
+      <section class="care-card"><div class="care-heading"><h3>Charges fixes</h3>${button('fixed','Gérer les charges')}</div></section>
+      <section class="care-card"><h3>Mouvements du mois</h3>
+      ${state.entries.filter(item=>item.date.startsWith(month+'-')).slice().reverse().map(item=>`<div class="care-line"><span>${escape(item.date)} · ${escape(item.name)}</span><strong>${item.kind==='income'?'+':'−'}${money(item.amount)}</strong></div>`).join('')||'<p>Aucun mouvement ce mois-ci.</p>'}
+      ${closed?'<p>Mois clôturé.</p>':month<iso().slice(0,7)?button('settle','Clôturer le mois'):''}</section>`;
+    main.querySelector('[name=month]').onchange=event=>{if(event.target.value){month=event.target.value;render();}};
+  }
+
+  function expenseForm(kind,prefill={},wish){
+    const pleasure=kind==='pleasure', income=kind==='income';
+    const node=form(income?'Ajouter un versement':pleasure?'Je me suis fait plaisir':'Ajouter une dépense',
+      field('Date','date','date',prefill.date||(iso().startsWith(month)?iso():month+'-01'),'required')+
+      field(income?'Libellé':'Achat','name','text',wish?.name||prefill.name||'', 'required maxlength="160"')+
+      field('Montant (€)','amount','number',wish?(wish.amount?wish.amount/100:''):(prefill.amount||''),'min=".01" step=".01" required')+
+      (income?'':`<label>Enveloppe<select name="key">${options(pleasure?[['plaisir',names.plaisir],['reserve',names.reserve],['mix','Combiner les deux']]:[['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>`)+
+      (!income&&!pleasure?`<details><summary>Répartir sur deux enveloppes</summary><label>Deuxième enveloppe<select name="second"><option value="">Aucune</option>${options([['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>${field('Montant sur la deuxième enveloppe (€)','secondAmount','number','','min=".01" step=".01"')}</details>`:'')+
+      (pleasure?photoField+productLinkField('Lien d’achat',wish?.link||'')+'<label class="care-check"><input name="product" type="checkbox"> Ajouter aussi à Mes produits</label>':''),
+      async values=>{
+        const date=values.get('date'), period=date.slice(0,7), amount=cents(values.get('amount')), name=values.get('name').trim();
+        if(!name||!Number.isSafeInteger(amount)||amount<=0) throw Error('Vérifie le libellé et le montant.');
+        const identifier=id();
+        const image=pleasure?await miniPhoto(values.get('photo')):'';
+        const photo=image?identifier:wish?.photo||'';
+        const imageUrl=image?'':url(values.get('imageUrl'));
+        await save(data=>{
+          if(data.closed[period]) throw Error('Ce mois est déjà clôturé.');
+          if(wish&&!data.wishes.some(item=>item.id===wish.id)) throw Error('Cette envie a déjà été traitée.');
+          const key=values.get('key');
+          const funds=budget(data,period);
+          let parts=income?[]:[{key,amount}];
+          if(!income&&!pleasure&&values.get('second')){
+            const second=values.get('second'), part=cents(values.get('secondAmount'));
+            if(second===key||!Number.isSafeInteger(part)||part<=0||part>=amount) throw Error('Vérifie la répartition entre les deux enveloppes.');
+            parts=[{key,amount:amount-part},{key:second,amount:part}];
+          }
+          if(pleasure){
+            const available={plaisir:funds.amounts.plaisir,reserve:funds.reserve,mix:funds.available};
+            if(amount>available[key]) throw Error('Solde insuffisant dans cette enveloppe. Choisis une autre option.');
+            if(key==='mix'){
+              const base=Math.min(Math.max(0,funds.amounts.plaisir),amount);
+              parts=[{key:'plaisir',amount:base},{key:'reserve',amount:amount-base}];
+            }
+          }
+          data.entries.push({id:identifier,date,name,amount,kind,parts,photo,imageUrl,link:url(values.get('link')),show:pleasure});
+          if(wish) data.wishes=data.wishes.filter(item=>item.id!==wish.id);
+          const restocked=wish?.productId&&data.products.find(item=>item.id===wish.productId);
+          if(restocked) restocked.empty=false;
+          if(pleasure&&!restocked&&values.has('product')) data.products.push({id:id(),name,photo,imageUrl,link:url(values.get('link')),category:'À préciser',ingredients:'',use:''});
+        },{id:identifier,data:image});
+      });
+    if(pleasure) bindProductLink(node,wish?.imageUrl);
+    const select=main.querySelector('[name=key]');
+    if(select&&(wish||prefill.key)) select.value=wish?'mix':prefill.key;
+  }
+
+  function monthSettlement(){
+    form('Clôturer '+month,'<p>Le reste de l’enveloppe des chiens va à leur réserve. Le surplus des autres enveloppes du quotidien est partagé entre l’épargne générale et l’épargne plaisir.</p>',()=>save(data=>{
+      if(month>=iso().slice(0,7)||data.closed[month]) throw Error('Ce mois ne peut pas être clôturé.');
+      const funds=budget(data,month);
+      if(funds.income<funds.fixed) throw Error('Les charges fixes de ce mois restent à couvrir.');
+      const unused=Math.max(0,['courses','essence','imprevus','plaisir'].reduce((n,key)=>n+funds.amounts[key],0));
+      const pleasure=Math.floor(unused/2);
+      data.closed[month]={dogs:Math.max(0,funds.amounts.chiens),pleasure,general:unused-pleasure+funds.amounts.generale+Math.ceil(funds.extra/2)};
+    }));
+  }
+
+  const productLinkField=(label,value='')=>field(label,'link','url',value)+
+    '<button type="button" data-read-link>Récupérer la fiche</button><p data-link-status role="status"></p><fieldset data-link-gallery hidden style="border:0"><legend>Choisir la photo</legend><div data-link-choices style="display:flex;gap:8px;flex-wrap:wrap"></div></fieldset>';
+  function bindProductLink(node,initialImage=''){
+    const input=node.elements.link;
+    const trigger=node.querySelector('[data-read-link]');
+    const message=node.querySelector('[data-link-status]');
+    const gallery=node.querySelector('[data-link-gallery]');
+    const choices=node.querySelector('[data-link-choices]');
+    const hidden=document.createElement('input');
+    hidden.type='hidden';
+    hidden.name='imageUrl';
+    node.append(hidden);
+    const showImages=(values,preferred='')=>{
+      const images=[...new Set(values.map(url).filter(link=>link.startsWith('https://')))];
+      hidden.value=images.includes(preferred)?preferred:images[0]||'';
+      choices.replaceChildren();
+      gallery.hidden=!images.length;
+      images.forEach((image,index)=>{
+        const choice=document.createElement('button');
+        choice.type='button';
+        choice.setAttribute('aria-label','Choisir la photo '+(index+1)+' sur '+images.length);
+        choice.setAttribute('aria-pressed',String(image===hidden.value));
+        choice.style.cssText='width:100px;padding:5px;display:grid;gap:4px;justify-items:center';
+        const thumbnail=document.createElement('img');
+        thumbnail.src=image;
+        thumbnail.alt='Photo '+(index+1);
+        thumbnail.referrerPolicy='no-referrer';
+        thumbnail.loading='lazy';
+        thumbnail.style.cssText='width:86px;height:86px;border-radius:6px;object-fit:contain;background:white';
+        choice.append(thumbnail);
+        choice.onclick=()=>{
+          hidden.value=image;
+          for(const button of choices.children) button.setAttribute('aria-pressed',String(button===choice));
+        };
+        choices.append(choice);
+      });
+    };
+    showImages([initialImage],initialImage);
+    let previous=input.value, sequence=0;
+    const importLink=async()=>{
+      const link=url(input.value.trim());
+      if(!link){showImages([]);message.textContent=input.value?'Colle un lien HTTPS valide.':'';return;}
+      const request=++sequence;
+      previous=input.value;
+      trigger.disabled=true;
+      message.textContent='Recherche de la fiche…';
+      try{
+        const server=location.hostname.endsWith('emmacaulinech.netlify.app')?location.origin:'https://emmacaulinech.netlify.app';
+        const response=await fetch(server+'/.netlify/functions/product-link?'+new URLSearchParams({url:link}));
+        const result=await response.json();
+        if(!response.ok) throw Error(result.error||'Impossible de lire ce lien.');
+        if(request!==sequence||!node.isConnected||input.value!==previous) return;
+        if(!node.elements.name.value&&result.name) node.elements.name.value=result.name.slice(0,node.elements.name.maxLength>0?node.elements.name.maxLength:160);
+        if(node.elements.amount&&!node.elements.amount.value&&result.price) node.elements.amount.value=result.price;
+        if(node.elements.use&&(!node.elements.use.value||/^(Achetez|Acheter|Shop|Buy)\b/i.test(node.elements.use.value))&&result.description) node.elements.use.value=result.description.slice(0,300);
+        if(node.elements.ingredients&&!node.elements.ingredients.value&&result.ingredients) node.elements.ingredients.value=result.ingredients;
+        showImages(Array.isArray(result.images)&&result.images.length?result.images:[result.image],hidden.value);
+        const missing=[!result.image?'la photo':'',node.elements.ingredients&&!node.elements.ingredients.value?'la liste INCI':''].filter(Boolean);
+        message.textContent=missing.length?'Import partiel. À compléter : '+missing.join(' et ')+'.':'Vérifie la référence et les informations récupérées avant d’enregistrer.';
+        if(result.brandSource){
+          const source=document.createElement('a');
+          source.href=result.brandSource;
+          source.target='_blank';
+          source.rel='noopener';
+          source.textContent='Fiche officielle de la marque ↗';
+          message.append(' ',source);
+        }
+      }catch(error){
+        if(request===sequence&&node.isConnected) message.textContent=error.message+' Tu peux compléter la fiche à la main.';
+      }finally{if(request===sequence) trigger.disabled=false;}
+    };
+    input.oninput=()=>{if(input.value!==previous){sequence++;trigger.disabled=false;showImages([]);message.textContent='';}};
+    input.onchange=()=>{if(input.value!==previous) importLink();};
+    trigger.onclick=importLink;
+  }
+
+  function cardPhoto(item){
+    if(item.photo) return '<img data-photo="'+escape(item.photo)+'" alt="'+escape(item.name)+'" loading="lazy">';
+    if(url(item.imageUrl)) return '<img src="'+escape(url(item.imageUrl))+'" alt="'+escape(item.name)+'" loading="lazy" referrerpolicy="no-referrer">';
+    return '';
+  }
+
+  function hydratePhotos(){
+    const account=owner;
+    const observer=new IntersectionObserver(items=>{
+      for(const {target,isIntersecting} of items){
+        if(!isIntersecting) continue;
+        observer.unobserve(target);
+        account.collection('modules').doc('personalCarePhoto-'+target.dataset.photo).get().then(snapshot=>{
+          if(account===userRef&&target.isConnected&&snapshot.data()?.data) target.src=snapshot.data().data;
+        }).catch(()=>{});
+      }
+    });
+    for(const image of main.querySelectorAll('[data-photo]')) observer.observe(image);
+  }
+
+  function renderBoard(){
+    const funds=budget(state,iso().slice(0,7));
+    const current=state.wishes.slice().sort((a,b)=>Number(b.priority)-Number(a.priority)||a.amount-b.amount);
+    const suggestion=current.find(item=>item.amount>0&&item.amount<=funds.available);
+    const cards=board==='wishes'?current:state.entries.filter(item=>item.kind==='pleasure'&&item.show).slice().reverse();
+    main.innerHTML=`<div class="care-golden"><div class="care-heading"><div><h3>Vision board</h3>
+      <p>${money(Math.max(0,funds.amounts.plaisir))} du mois + ${money(Math.max(0,funds.reserve))} d’épargne</p>
+      <strong class="care-budget-number">${money(funds.available)}</strong></div>${button('wish','+ Ajouter une envie',true)}</div>
+      ${suggestion?`<p class="care-suggestion">${escape(suggestion.name)} rentre dans ton budget. Il te resterait ${money(funds.available-suggestion.amount)}.</p>`:''}
+      <div class="care-toolbar">${button('show-wishes','Mes envies',board==='wishes')}${button('show-purchases','Mes plaisirs',board!=='wishes')}${button('pleasure','Je me suis fait plaisir')}</div>
+      <div class="care-gallery">${cards.map(card=>`<article class="care-tile">
+      ${cardPhoto(card)||'<div class="care-photo-placeholder" aria-hidden="true">♡</div>'}
+      <div><div class="care-heading"><strong>${escape(card.name)}</strong><span>${card.amount>0?money(card.amount):'Prix à renseigner'}</span></div>
+      ${board==='wishes'&&card.amount>funds.available?`<p>Il te manque ${money(card.amount-funds.available)}</p>`:''}
+      <div class="care-toolbar">${card.link?`<a href="${escape(url(card.link))}" target="_blank" rel="noopener">Voir le produit ↗</a>`:''}
+      ${board==='wishes'?button('buy:'+card.id,'J’ai acheté',true)+button('priority:'+card.id,card.priority?'♥ Prioritaire':'♡ Priorité'):''}
+      <details><summary>Options</summary>${card.photo||card.imageUrl?button('remove-photo:'+card.id,'Retirer la photo'):''}${button('remove-card:'+card.id,'Retirer du mur')}</details></div></div></article>`).join('')||'<p>Les photos que tu ajoutes apparaîtront ici.</p>'}</div></div>`;
+    hydratePhotos();
+  }
+
+  function wishForm(product){
+    const node=form('Ajouter une envie',field('Nom','name','text',product?.name||'','required maxlength="160"')+field('Prix (€)','amount','number','',(product?'':'required ')+'min=".01" step=".01"')+photoField+productLinkField('Lien d’achat',product?.link)+'<label class="care-check"><input type="checkbox" name="priority"> Envie prioritaire</label>',async values=>{
+      const identifier=id(), image=await miniPhoto(values.get('photo'));
+      const name=values.get('name').trim(), amount=cents(values.get('amount'));
+      if(!name||amount<0||(!product&&!amount)||!Number.isSafeInteger(amount)) throw Error('Vérifie le nom et le prix.');
+      await save(data=>{
+        const link=url(values.get('link'));
+        if(product&&data.wishes.some(item=>item.productId===product.id||normalize(item.name)===normalize(name)||(link&&item.link===link))) throw Error('Ce produit est déjà dans tes envies.');
+        data.wishes.push({id:identifier,productId:product?.id||'',name,amount,link,priority:values.has('priority'),photo:image?identifier:product?.photo||'',imageUrl:image?'':url(values.get('imageUrl'))});
+      },{id:identifier,data:image});
+    });
+    bindProductLink(node,product?.imageUrl);
+  }
+
+  const productCategories=['Visage','Corps','Cheveux','Maquillage','Autobronzant','À préciser'];
+  function renderProducts(){
+    main.innerHTML=`<div class="care-heading"><h3>Mes produits</h3><div class="care-toolbar">${button('product','+ Produit',true)}${button('group','Analyser des photos')}${button('import','Importer un inventaire')}</div></div>
+      <div class="care-gallery">${state.products.map(product=>`<article class="care-tile">
+      ${cardPhoto(product)}
+      <div><small>${escape(product.category)}${product.empty?' · Vide':''}</small><h3>${escape(product.name)}</h3><p>${escape(product.use)}</p>
+      ${product.ingredients?'<details><summary>Ingrédients</summary><p>'+escape(product.ingredients)+'</p></details>':''}
+      <div class="care-toolbar">${button('edit-product:'+product.id,'Modifier')}
+      ${button((product.empty?'restock:':'empty:')+product.id,product.empty?'De nouveau en stock':'Vide')}${button('repurchase:'+product.id,'À racheter')}</div></div></article>`).join('')||'<p>Ajoute les produits que tu possèdes pour composer tes routines.</p>'}</div>`;
+    hydratePhotos();
+  }
+
+  function productForm(product={}){
+    const node=form('Fiche produit',field('Nom et référence','name','text',product.name,'required maxlength="160"')+
+      `<label>Catégorie<select name="category">${options(productCategories.map(value=>[value,value]))}</select></label>`+
+      `<label>Rôle dans la routine<select name="role">${options([['','Détecter automatiquement'],['other','Autre soin ou maquillage'],...roles.map(([key,label])=>[key,label])])}</select></label>`+
+      field('Utilité, texture et fini','use','text',product.use,'maxlength="300"')+
+      `<label>Liste INCI<textarea name="ingredients" maxlength="3500">${escape(product.ingredients)}</textarea></label>`+
+      productLinkField('Lien produit ou source des ingrédients',product.link)+photoField,async values=>{
+        const identifier=product.id||id(), image=await miniPhoto(values.get('photo')), photoId=id();
+        const record={id:identifier,name:values.get('name').trim(),category:values.get('category'),role:values.get('role'),use:values.get('use').trim(),
+          ingredients:values.get('ingredients').trim(),link:url(values.get('link')),photo:image?photoId:product.photo||'',imageUrl:image?'':url(values.get('imageUrl'))};
+        if(!record.name) throw Error('Ajoute le nom du produit.');
+        await save(data=>{const index=data.products.findIndex(item=>item.id===identifier);
+          if(index<0) data.products.push(record);
+          else data.products[index]={...data.products[index],...record};},{id:photoId,data:image});
+      });
+    node.elements.category.value=product.category||'À préciser';
+    node.elements.role.value=product.role||'';
+    bindProductLink(node,product.imageUrl);
+  }
+
+  function normalizeProducts(records,withPhotos=false){
+    if(!Array.isArray(records)) throw Error('Le fichier doit contenir une liste de produits.');
+    return records.slice(0,100).filter(item=>typeof item?.name==='string'&&item.name.trim()).map(item=>({
+      id:id(),name:item.name.trim().slice(0,160),category:productCategories.includes(item.category)?item.category:'À préciser',
+      use:String(item.use||'').slice(0,300),ingredients:String(item.ingredients||'').slice(0,3500),link:url(item.link),photo:'',imageUrl:withPhotos&&url(item.imageUrl).startsWith('https://')?url(item.imageUrl).slice(0,2000):''
+    }));
+  }
+
+  function reviewProducts(records,image=''){
+    const photo=image?id():'';
+    if(!records.length) throw Error('Aucun produit lisible.');
+    const node=form('Confirmer les produits',(image?'<p>La photo d’origine sera liée aux produits que tu confirmes.</p><img alt="Photo analysée" style="max-width:220px;border-radius:10px" src="'+image+'">':'')+records.map((item,index)=>`<div class="care-card">${item.imageUrl?'<img src="'+escape(item.imageUrl)+'" alt="Photo du produit" loading="lazy" referrerpolicy="no-referrer" style="width:100px;height:100px;object-fit:contain;border-radius:8px">':''}<label class="care-check">
+      <input type="checkbox" name="chosen" value="${index}" checked> Ajouter ce produit</label>
+      ${field('Référence','name-'+index,'text',item.name,'maxlength="160"')}
+      <label>Ingrédients visibles<textarea name="ingredients-${index}" maxlength="3500">${escape(item.ingredients)}</textarea></label></div>`).join(''),values=>save(data=>{
+        for(const index of values.getAll('chosen')){
+          const name=values.get('name-'+index).trim();
+          if(name&&!data.products.some(product=>product.name.toLowerCase()===name.toLowerCase())){
+            data.products.push({...records[index],name,photo,ingredients:values.get('ingredients-'+index).trim()});
+          }
+        }
+      },{id:photo,data:image}));
+    return node;
+  }
+
+  function scanProducts(importing=false){
+    form(importing?'Importer mon inventaire':'Analyser une photo groupée',
+      importing?'<label>Inventaire JSON<input type="file" name="photo" accept="application/json,.json" required></label>':photoField,async values=>{
+        const file=values.get('photo');
+        if(!file.size) throw Error('Sélectionne un fichier.');
+        status.textContent='Analyse en cours…';
+        try{
+          const image=importing?'':await miniPhoto(file);
+          const records=importing?JSON.parse(await file.text()):await vision(image,
+            'Identifie uniquement les références cosmétiques lisibles. Renvoie un tableau de {name,category,use,ingredients,link}. Pour ingredients, transcris seulement une liste INCI visible. N’invente ni ingrédients ni URL. Indique dans name lorsqu’une référence est incertaine.');
+          reviewProducts(normalizeProducts(Array.isArray(records)?records:records.products,importing),image);
+        }finally{status.textContent='';}
+      });
+  }
+
+  function scanReceipt(){
+    form('Scanner un ticket',photoField,async values=>{
+      if(!values.get('photo').size) throw Error('Ajoute une photo du ticket.');
+      status.textContent='Lecture du ticket…';
+      try{
+        const result=await vision(await miniPhoto(values.get('photo')),
+          'Lis ce ticket et renvoie {name,date,amount,key}, nom du magasin, date YYYY-MM-DD, total en euros, enveloppe parmi courses, essence, chiens, imprevus, plaisir. Laisse vides les champs illisibles. Ne devine pas.');
+        expenseForm('expense',{name:String(result.name||''),date:/^\d{4}-\d{2}-\d{2}$/.test(result.date)?result.date:iso(),amount:Number(result.amount)||'',key:result.key});
+      }finally{status.textContent='';}
+    });
+  }
+
+  function renderToday(){
+    const routines=state.routines.filter(item=>item.date===iso()).slice().reverse();
+    main.innerHTML=`<div class="care-today"><div class="care-heading"><h3>Ma routine du jour</h3>${button('routine','Adapter ma routine',true)}${button('log-care','Noter un soin fait')}</div>
+      <div class="care-columns">${['Matin','Soir'].map(moment=>{
+        const item=routines.find(routine=>routine.moment===moment);
+        return `<section class="care-card"><h3>${moment}</h3>${item?routineMarkup(item):'<p>Choisis tes produits pour cette routine.</p>'}
+          ${button('routine:'+moment,item?'Ajuster':'Créer ma routine',true)}${item?button('express:'+moment,'Version express')+button('done:'+item.id,item.used?'Modifier les produits utilisés':'Routine faite'):''}</section>`;
+      }).join('')}</div></div>`;
+  }
+
+  function routineMarkup(item){
+    return `<p>${item.minutes} min d’application environ</p><ol>${item.steps.map(step=>`<li><strong>${escape(step.product)}</strong> · ${escape(step.action)}</li>`).join('')}</ol>
+      ${item.reason?`<p>${escape(item.reason)}</p>`:''}`;
+  }
+
+  const normalize=value=>String(value||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  const roles=[
+    ['toner','Toner',1,/toner|tonique|brume|resurfacing/],
+    ['serum','Sérum',1,/serum/],
+    ['eye','Contour des yeux',1,/contour des yeux|eye treatment|eye gel|eye cream/],
+    ['cream','Crème visage',1,/hydratant|hydratante|facial cream|capsule cream/],
+    ['nightFinish','Soin de finition du soir',1,/skin therapy/],
+    ['mask','Masque de nuit',2,/sleeping mask|overnight wrapping|masque de nuit|bio.collagen radiance/],
+    ['base','Base',1,/face base|base de maquillage|primer/],
+    ['foundation','Fond de teint',3,/fond de teint|foundation|double wear/],
+    ['concealer','Anticernes',1,/anti.?cernes|correcteur|skin correct|concealer/],
+    ['bronzer','Bronzer',1,/bronzing drops|bronzer|liquid contour|contouring/],
+    ['blush','Blush',1,/blush/],
+    ['powder','Poudre',1,/poudre|powder|airbrush flawless finish/]
+  ];
+  function productRole(product){
+    if(/\bskin therapy\b/.test(normalize(product.name))) return 'nightFinish';
+    if(product.role) return product.role;
+    if(['Autobronzant','Corps','Cheveux'].includes(product.category)) return '';
+    const name=normalize(product.name);
+    const description=normalize(product.use);
+    const order=['mask','eye','concealer','base','powder','blush','bronzer','foundation','serum','toner','cream'];
+    for(const text of [name,description]){
+      const match=order.find(key=>roles.find(role=>role[0]===key)[3].test(text));
+      if(match) return match;
+    }
+    return '';
+  }
+
+  const careGoals=[['hydrate','Hydrater'],['glow','Teint glowy'],['matte','Limiter la brillance'],['eyes','Cernes visibles'],['dry','Peau qui tiraille']];
+  function chooseRoutine(data,{moment,limit,goals,makeup,foundation}){
+    const byRole=key=>data.products.filter(product=>!product.empty&&productRole(product)===key);
+    const history=data.routines.slice().reverse();
+    const recent=new Date(iso());
+    recent.setUTCDate(recent.getUTCDate()-30);
+    const counts=new Map();
+    for(const item of history.filter(row=>row.date>=recent.toISOString().slice(0,10))){
+      for(const productId of new Set(item.used?.map(step=>step.productId)||[])) counts.set(productId,(counts.get(productId)||0)+1);
+    }
+    const traits=product=>normalize([product?.name,product?.use,product?.ingredients].join(' '));
+    const score=product=>{
+      const text=traits(product);
+      return Number(goals.some(goal=>goal==='hydrate'||goal==='dry')&&/hydrat|glycerin|squalane|ceramide/.test(text))
+        +Number(goals.includes('glow')&&/eclat|glow|vitamin c|lumineu/.test(text))
+        +Number(goals.includes('matte')&&/matifiant|fini mat/.test(text))
+        +Number(goals.includes('eyes')&&/fatigue|cernes|correcteur/.test(text));
+    };
+    const rank=(a,b)=>score(b)-score(a)||(counts.get(a.id)||0)-(counts.get(b.id)||0);
+    const pick=(role,allowed=()=>true)=>byRole(role).filter(allowed).sort(rank)[0];
+    const morning=moment==='Matin';
+    const face=morning&&makeup!=='none'?(byRole('foundation').find(item=>item.id===foundation)||pick('foundation')):null;
+    const fail=base=>face&&history.find(row=>{
+      const names=(row.used||row.steps).map(step=>step.product);
+      return row.feedback&&names.includes(face.name)&&names.includes(base.name);
+    });
+    const base=pick('base',item=>{
+      const feedback=fail(item)?.feedback;
+      return face&&feedback!=='Ça peluche'&&feedback!=='Ça s’efface'&&
+        (!/bobbi brown/.test(traits(item))||feedback==='Bonne tenue'||!/lancome|estee lauder/.test(traits(face)));
+    });
+    const nightMask=!morning&&limit>=8&&!goals.includes('dry')?pick('mask'):null;
+    const moisturizer=[pick('cream'),morning?null:pick('nightFinish'),nightMask].filter(Boolean).sort(rank)[0];
+    const intensive=moisturizer&&/retinol|kojic|peel.off/.test(traits(moisturizer));
+    const active=item=>/kojic|resurfacing|vitamin c|retinol|acide exfoliant/.test(traits(item));
+    const mild=item=>!(intensive||goals.includes('dry')||selected.some(step=>active(data.products.find(product=>product.id===step.productId))))||!active(item);
+    const selected=[];
+    function add(product,role){
+      const minutes=roles.find(item=>item[0]===role)[2];
+      if(!product||selected.some(item=>item.productId===product.id)||selected.reduce((total,item)=>total+item.minutes,0)+minutes>limit) return;
+      selected.push({role,productId:product.id,product:product.name,action:roles.find(item=>item[0]===role)[1]+(role==='mask'?' · respecter le temps de pose indiqué sur le produit':''),minutes});
+    }
+    if(moisturizer) add(moisturizer,productRole(moisturizer));
+    if(face) add(face,'foundation');
+    if(morning&&makeup!=='none'&&(makeup==='full'||goals.includes('eyes'))) add(pick('concealer'),'concealer');
+    if(limit>5||goals.includes('eyes')) add(pick('eye',mild),'eye');
+    if(limit>5){
+      add(pick('toner',mild),'toner');
+      add(pick('serum',mild),'serum');
+      if(face&&base&&makeup==='full') add(base,'base');
+    }
+    if(morning&&makeup!=='none'){
+      if(makeup==='full') add(pick('bronzer'),'bronzer');
+      add(pick('blush'),'blush');
+      if(makeup==='full'||goals.includes('matte')) add(pick('powder'),'powder');
+    }
+    selected.sort((a,b)=>roles.findIndex(role=>role[0]===a.role)-roles.findIndex(role=>role[0]===b.role));
+    const matchingFeedback=history.find(row=>row.feedback&&row.moment===moment&&
+      JSON.stringify((row.used||row.steps).map(step=>step.product).sort())===JSON.stringify(selected.map(step=>step.product).sort()));
+    const reason=matchingFeedback?.feedback==='Bonne tenue'?'Tu as déjà noté une bonne tenue avec cette association.':
+      'Association à tester. À besoin égal, EMMA privilégie les produits les moins utilisés sur les 30 derniers jours.';
+    return {steps:selected,minutes:selected.reduce((total,item)=>total+item.minutes,0),reason};
+  }
+
+  function routineForm(moment='Matin',express=false){
+    const foundations=state.products.filter(item=>!item.empty&&productRole(item)==='foundation');
+    if(!state.products.some(item=>!item.empty)){status.textContent='Ajoute un produit disponible dans Mes produits.';return;}
+    const node=form('Adapter ma routine',`<label>Moment<select name="moment">${options([['Matin','Matin'],['Soir','Soir']])}</select></label>`+
+      field('Temps disponible (min)','minutes','number',express?5:15,'min="1" max="60" required')+
+      '<fieldset><legend>Mon envie du jour</legend>'+careGoals.map(([key,label])=>`<label class="care-check"><input type="checkbox" name="goal" value="${key}"> ${label}</label>`).join('')+'</fieldset>'+
+      `<label>Maquillage<select name="makeup">${options([['none','Non'],['light','Léger'],['full','Complet']])}</select></label>
+      <label>Fond de teint<select name="foundation">${options([['','EMMA me propose'],...foundations.map(item=>[item.id,item.name])])}</select></label>
+      <label>Autre indication<textarea name="note" maxlength="200" placeholder="Ex. teint lumineux, cernes ou peau qui tiraille"></textarea></label>`,async values=>{
+        const time=values.get('moment'), limit=Number(values.get('minutes'));
+        const note=normalize(values.get('note'));
+        const noteGoals=[['hydrate',/hydrat/],['glow',/glow|lumineux|eclat/],['matte',/brill|matifi/],['eyes',/cerne/],['dry',/tiraille|peau seche/]];
+        const goals=[...new Set([...values.getAll('goal'),...noteGoals.filter(([,pattern])=>pattern.test(note)).map(([key])=>key)])];
+        const request={moment:time,limit,goals,makeup:values.get('makeup'),foundation:values.get('foundation')};
+        const identifier=id(), date=iso();
+        await save(next=>{
+          const result=chooseRoutine(next,request);
+          if(!result.steps.length) throw Error('Aucun produit disponible ne correspond. Vérifie les types de soin dans Mes produits.');
+          next.routines=next.routines.filter(item=>item.date!==date||item.moment!==time||item.feedback||item.used);
+          next.routines.push({id:identifier,date,moment:time,...result,feedback:''});
+          next.routines=next.routines.slice(-90);
+        });
+      });
+    node.elements.moment.value=moment;
+    function updateMakeup(){
+      node.elements.makeup.disabled=node.elements.moment.value==='Soir';
+      node.elements.foundation.disabled=node.elements.makeup.disabled||node.elements.makeup.value==='none';
+    }
+    node.elements.moment.onchange=updateMakeup;
+    node.elements.makeup.onchange=updateMakeup;
+    updateMakeup();
+    node.querySelector('footer button:last-child').textContent='Composer ma routine';
+  }
+
+  function confirmRoutine(item){
+    const eligible=state.products.filter(product=>!product.empty||item.used?.some(step=>step.productId===product.id));
+    const steps=item.steps;
+    const choices=options([['','Étape sautée'],...eligible.map(product=>[product.id,product.name])]);
+    const originalIds=steps.map((step,index)=>item.used?item.used.find(row=>row.index===index)?.productId||'':
+      step.productId||eligible.find(product=>product.name===step.product)?.id||'');
+    const node=form('Routine faite',steps.map((step,index)=>`<label>${escape(step.action||step.product)}
+      <select name="step-${index}">${choices}</select></label>`).join(''),values=>save(data=>{
+        const entry=data.routines.find(row=>row.id===item.id);
+        if(!entry) throw Error('Cette routine a été modifiée. Rouvre-la.');
+        entry.used=steps.flatMap((step,index)=>{
+          const chosen=values.get('step-'+index);
+          const product=data.products.find(row=>row.id===chosen);
+          return product?[{index,productId:product.id,product:product.name,action:step.action}]:[];
+        });
+      }));
+    originalIds.forEach((value,index)=>{node.elements['step-'+index].value=value;});
+  }
+
+  function renderRoutines(){
+    main.innerHTML=`<div class="care-heading"><h3>Mes routines</h3>${button('routine','+ Routine',true)}</div>
+      <div class="care-columns">${state.routines.slice().reverse().map(item=>`<section class="care-card"><h3>${item.moment} · ${item.date}</h3>
+      ${routineMarkup(item)}<label>Mon retour <select data-feedback="${escape(item.id)}">${options([['','Choisir'],['Bonne tenue','Bonne tenue'],['Ça peluche','Ça peluche'],['Ça s’efface','Ça s’efface']])}</select></label></section>`).join('')||'<p>Tes routines apparaîtront ici.</p>'}</div>`;
+    for(const input of main.querySelectorAll('[data-feedback]')){
+      input.value=state.routines.find(item=>item.id===input.dataset.feedback).feedback||'';
+      input.onchange=()=>save(data=>{const item=data.routines.find(routine=>routine.id===input.dataset.feedback);if(item)item.feedback=input.value;});
+    }
+  }
+
+  function fixedForm(){
+    const rows=state.fixed;
+    form('Charges fixes',rows.map((row,index)=>`<div class="care-line">${field('Charge','name'+index,'text',row.name)}
+      ${field('Montant (€)','amount'+index,'number',row.amount/100,'min="0" step=".01"')}${field('Dernier mois','end'+index,'month',row.end)}</div>`).join('')+
+      '<p>Laisse le libellé vide pour retirer une charge.</p>'+field('Nouvelle charge','newName')+field('Montant (€)','newAmount','number','','min="0" step=".01"'),
+      values=>save(data=>{
+        data.fixed=rows.flatMap((row,index)=>{
+          const name=values.get('name'+index).trim();
+          return name?[{id:row.id,name,amount:cents(values.get('amount'+index)),end:values.get('end'+index)}]:[];
+        });
+        if(values.get('newName').trim()) data.fixed.push({id:id(),name:values.get('newName').trim(),amount:cents(values.get('newAmount')),end:''});
+      }));
+  }
+
+  function weightsForm(){
+    form('Répartition du budget',envelopes.map(([key,label])=>field(label+' (%)',key,'number',state.weights[key],'min="0" max="100" step="1" required')).join(''),
+      values=>save(data=>{
+        const weights=Object.fromEntries(envelopes.map(([key])=>[key,Number(values.get(key))]));
+        if(Object.values(weights).reduce((a,b)=>a+b,0)!==100) throw Error('Le total doit faire 100 %.');
+        data.weights=weights;
+      }));
+  }
+
+  const careTypes={
+    cheveux:{label:'Lavage de cheveux',initial:3,variants:[['Lavage + brushing bouclé',50],['Lavage + brushing raide',35],['Lavage de cheveux',20]]},
+    masque:{label:'Masque cheveux',initial:7,variants:[['Masque cheveux',25]]},
+    autobronzant:{label:'Autobronzant',initial:7,variants:[['Autobronzant',20]]}
+  };
+
+  function recordCare(key,date){
+    return save(data=>{
+      if(careTypes[key]&&!data.careLog.some(item=>item.key===key&&item.date===date)) data.careLog.push({key,date});
+    });
+  }
+
+  function logCareForm(){
+    form('Noter un soin fait',`<label>Soin<select name="kind">${options(Object.entries(careTypes).map(([key,item])=>[key,item.label]))}</select></label>`+
+      field('Date','date','date',iso(),'required max="'+iso()+'"'),values=>recordCare(values.get('kind'),values.get('date')));
+  }
+
+  async function planningCare(day){
+    if(!await load()) return {routines:[],suggestions:[]};
+    const routines=state.routines.filter(item=>item.date===day).slice().reverse();
+    const suggestions=Object.entries(careTypes).flatMap(([key,item])=>{
+      const dates=state.careLog.filter(log=>log.key===key&&log.date<=day).map(log=>log.date).sort().slice(-7);
+      if(!dates.length) return [];
+      const toDay=value=>Date.parse(value)/86400000;
+      const gaps=dates.slice(1).map((date,index)=>toDay(date)-toDay(dates[index])).filter(gap=>gap>0);
+      const rhythm=gaps.length?Math.max(1,Math.round(gaps.reduce((a,b)=>a+b,0)/gaps.length)):item.initial;
+      return toDay(day)-toDay(dates.at(-1))>=rhythm?[{key,variants:item.variants}]:[];
+    });
+    return {routines,suggestions};
+  }
+
+  nav.onclick=event=>{if(event.target.dataset.section){active=event.target.dataset.section;status.textContent='';render();}};
+  main.onclick=event=>{
+    const action=event.target.closest('[data-action]')?.dataset.action;
+    if(!action||!state||busy) return;
+    const [name,key]=action.split(':');
+    if(name==='done') return confirmRoutine(state.routines.find(item=>item.id===key));
+    if(name==='repurchase') return wishForm(state.products.find(item=>item.id===key));
+    if(name==='empty'||name==='restock') return save(data=>{
+      const product=data.products.find(item=>item.id===key);
+      if(product) product.empty=name==='empty';
+    });
+    const actions={back:render,income:()=>expenseForm('income'),expense:()=>expenseForm('expense'),pleasure:()=>expenseForm('pleasure'),
+      scan:scanReceipt,settle:monthSettlement,fixed:fixedForm,weights:weightsForm,wish:wishForm,product:()=>productForm(),
+      'log-care':logCareForm,group:()=>scanProducts(),import:()=>scanProducts(true),routine:()=>routineForm(key),express:()=>routineForm(key,true),
+      'show-wishes':()=>{board='wishes';render();},'show-purchases':()=>{board='purchases';render();}};
+    if(actions[name]){actions[name]();return;}
+    if(name==='edit-product') return productForm(state.products.find(item=>item.id===key));
+    const wish=state.wishes.find(item=>item.id===key);
+    if(name==='buy'&&wish) return expenseForm('pleasure',{},wish);
+    if(name==='priority') return save(data=>{const item=data.wishes.find(row=>row.id===key);if(item)item.priority=!item.priority;});
+    if(name==='remove-photo'||name==='remove-card') return save(data=>{
+      const card=data.wishes.find(item=>item.id===key)||data.entries.find(item=>item.id===key);
+      if(!card) return;
+      if(name==='remove-photo'){card.photo='';card.imageUrl='';}
+      else if(card.kind==='pleasure') card.show=false;
+      else data.wishes=data.wishes.filter(item=>item.id!==key);
+    });
+  };
+  function hidePage(){
+    host.hidden=true;
+    document.body.classList.remove('care-page-open');
+  }
+  host.querySelector('[data-close]').onclick=()=>{
+    if(history.state?.emmaPerso) history.back();
+    else{
+      if(location.hash==='#perso') history.replaceState(history.state,'',location.pathname+location.search);
+      hidePage();
+    }
+  };
+  window.addEventListener('popstate',()=>{
+    if(location.hash==='#perso') open('Vision board',false);
+    else hidePage();
+  });
+  window.EmmaPersonalCare={open,planningCare,recordCare,attachDashboard(aside){
+    if(aside.querySelector('.care-dashboard-card')) return;
+    const card=document.createElement('section');
+    card.className='refonte-preview care-dashboard-card';
+    card.innerHTML='<h3>PERSO - Budget & Soins ♡</h3><p>Ma routine du jour</p><div class="care-dashboard-actions"><button class="btn bg bsm" type="button" data-care="Vision board">Vision board</button><button class="btn bg bsm" type="button" data-care="Mon budget">Mon budget</button><button class="btn bg bsm" type="button" data-care="Aujourd’hui">Aujourd’hui</button></div>';
+    for(const shortcut of card.querySelectorAll('[data-care]')) shortcut.onclick=()=>open(shortcut.dataset.care);
+    aside.append(card);
+    if(location.hash==='#perso'&&host.hidden) open('Vision board',false);
+    load().then(ok=>{if(ok&&card.isConnected) refreshDashboard();});
+  }};
+  auth.onAuthStateChanged(user=>{if(!user||owner&&owner!==userRef){state=null;owner=null;hidePage();main.replaceChildren();}});
+})();

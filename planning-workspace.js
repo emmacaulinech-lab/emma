@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const homeModule = import('./modules/day-planning-home.js?v=39');
+  const homeModule = import('./modules/day-planning-home.js?v=40');
   const glowModule = import('./modules/day-planning-glow.js?v=33');
   Promise.all([homeModule, glowModule]).then(([home, glow]) => {
     const oldPlanning = renderHubPlanningMini;
@@ -284,6 +284,7 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
         goModule('glow');
         renderGlowNutrition();
       });
+      window.EmmaPersonalCare?.attachDashboard(aside);
       grid.append(aside);
       grid.classList.add('refonte-dashboard');
     }
@@ -346,6 +347,7 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
           return next
         }),
         uid,
+        care:window.EmmaPersonalCare,
         journal: () => DB.journal,
         planning: day => DB.journal.planning?.[day] || [],
         formations: trainingFor,
