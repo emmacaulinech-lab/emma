@@ -52,11 +52,7 @@ export function composition(board, width, height) {
       scenes.push({x, y, w, h, points, clip, source, card: role?.card, moment: role?.moment});
     });
   }
-  const accents = [[59, 29, -17], [29, 75, 12]];
-  return {scenes, stickers: stickers.map((entry, index) => {
-    const [x, y, angle] = accents[index];
-    return {entry, x: landscape ? y : x, y: landscape ? 100 - x : y, angle, size: Math.min(width, height) * .17};
-  })};
+  return {scenes, stickers: seamStickers(scenes, stickers, width, height)};
 }
 
 function fullComposition({staged, stickers, moment}, width, height) {
@@ -93,22 +89,38 @@ function fullComposition({staged, stickers, moment}, width, height) {
     }
     top = bottom;
   }
+  return {scenes, stickers: seamStickers(scenes, stickers, width, height)};
+}
+
+function seamStickers(scenes, stickers, width, height) {
+  if (!stickers.length) return [];
   const shortSide = Math.min(width, height);
-  const accentColumns = Math.ceil(Math.sqrt(stickers.length * .8));
-  const accentRows = Math.ceil(stickers.length / accentColumns);
-  return {scenes, stickers: stickers.map((entry, i) => {
-    const row = Math.floor(i / accentColumns);
-    const count = Math.min(accentColumns, stickers.length - row * accentColumns);
-    const column = i % accentColumns;
-    const inset = (column + row) % 2 ? 19 : -19;
-    const [x, y] = orient([(column + .68) * 100 / count, (row + .7) * 100 / accentRows + inset / accentRows]);
-    const size = shortSide * Math.min(.13, .57 / accentColumns, .62 / accentRows) * (i % 3 === 0 ? 1 : .86);
-    const keepInside = (coordinate, extent) => {
-      const margin = 60 * size / extent;
-      return Math.max(margin, Math.min(100 - margin, coordinate));
-    };
-    return {entry, x: keepInside(x, width), y: keepInside(y, height), size, angle: i % 2 ? 10 : -9};
-  })};
+  const size = shortSide * Math.min(.13, .45 / Math.sqrt(stickers.length));
+  const margin = size * .62;
+  const candidates = scenes.flatMap(({points}) => points.flatMap(([x1, y1], i) => {
+    const [x2, y2] = points[(i + 1) % points.length];
+    if ((x1 === x2 && (x1 === 0 || x1 === 100)) || (y1 === y2 && (y1 === 0 || y1 === 100))) return [];
+    const length = Math.hypot((x2 - x1) * width / 100, (y2 - y1) * height / 100);
+    const samples = Math.max(2, Math.ceil(length / (size * .4)));
+    return Array.from({length: samples}, (_, n) => {
+      const t = (n + .5) / samples;
+      return {x: x1 + (x2 - x1) * t, y: y1 + (y2 - y1) * t};
+    });
+  })).filter(({x, y}) =>
+    Math.min(x, 100 - x) * width / 100 >= margin &&
+    Math.min(y, 100 - y) * height / 100 >= margin
+  );
+  const distance = (a, b) => ((a.x - b.x) * width) ** 2 + ((a.y - b.y) * height) ** 2;
+  const center = {x: 50, y: 50};
+  const anchors = candidates.map(point => ({...point, distance: -distance(point, center)}));
+  return stickers.map((entry, i) => {
+    const best = anchors.reduce((a, b) => b.distance > a.distance ? b : a);
+    for (const point of anchors) {
+      const spacing = distance(point, best);
+      point.distance = i === 0 ? spacing : Math.min(point.distance, spacing);
+    }
+    return {entry, x: best.x, y: best.y, size: size * (i % 3 === 0 ? 1 : .86), angle: i % 2 ? 10 : -9};
+  });
 }
 
 export async function harmonizePhoto(source, intensity) {

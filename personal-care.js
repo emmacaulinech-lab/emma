@@ -403,7 +403,7 @@
 
   const boardStickers=new Map();
   let boardRotation=0;
-  const boardModule=()=>import('./modules/vision-board.mjs?v=5');
+  const boardModule=()=>import('./modules/vision-board.mjs?v=6');
   const storedBoardPhoto=async (account,photoId)=>(await account.collection('modules').doc('personalCarePhoto-'+photoId).get()).data()?.data;
   const findBoardCard=(data,key)=>data.wishes.find(item=>item.id===key)||data.entries.find(item=>item.id===key&&item.kind==='pleasure');
   const hasBoardPhoto=card=>card.photo||url(card.imageUrl);
