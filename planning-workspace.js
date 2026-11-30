@@ -485,7 +485,38 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
 
     renderHistoriqueNutritionGlow = function (date) {
       oldHistory(date);
-      document.querySelector('#glow-content [onclick="renderPlanificationRepasGlow()"]')?.remove();
+      const root = document.getElementById('glow-content');
+      root.querySelector('[onclick="renderPlanificationRepasGlow()"]')?.remove();
+      const form = document.createElement('form');
+      form.className = 'day-workspace-actions';
+      form.setAttribute('aria-label', 'Ajouter un repas à l’historique');
+      const addSelect = (label, entries) => {
+        const field = document.createElement('label');
+        field.textContent = label + ' ';
+        const select = document.createElement('select');
+        for (const [value, text] of entries) select.add(new Option(text, value));
+        field.append(select);
+        form.append(field);
+        return select;
+      };
+      const dates = datesSaisieNutritionGlow();
+      const day = addSelect('Jour du repas', dates.map(value => [
+        value, new Date(value + 'T12:00:00').toLocaleDateString('fr-FR', {weekday:'long', day:'numeric', month:'long'}),
+      ]));
+      day.value = dates.includes(date) ? date : dates[0];
+      const meal = addSelect('Repas', ['petit-dejeuner','dejeuner','collation','diner'].map(type => [
+        type, getNomTypeRepasGlow(type),
+      ]));
+      const add = document.createElement('button');
+      add.className = 'btn bd bsm';
+      add.type = 'submit';
+      add.textContent = 'Ajouter un repas';
+      form.append(add);
+      form.onsubmit = event => {
+        event.preventDefault();
+        ouvrirConsommationV2Glow(meal.value, null, day.value);
+      };
+      root.querySelector('h2')?.after(form);
     };
     function nutritionIdea(item) {
       const items = Array.isArray(item.ingredients) ? item.ingredients
