@@ -20,13 +20,15 @@
   const url=value=>{try{const parsed=new URL(value);return ['http:','https:'].includes(parsed.protocol)?parsed.href:'';}catch{return '';}};
   const id=()=>crypto.randomUUID();
   const sum=items=>items.reduce((total,item)=>total+item.amount,0);
-  const sections=['Aujourd’hui','Mes produits','Mes routines','Vision board','Mon budget'];
-  const host=document.createElement('dialog');
+  const sections=['Vision board','Aujourd’hui','Mes routines','Mes produits','Mon budget'];
+  const host=document.createElement('section');
   host.className='care-workspace';
-  host.innerHTML='<header><h2>Soins & beauté</h2><button type="button" data-close aria-label="Fermer">×</button></header><nav aria-label="Soins et beauté"></nav><p data-status role="status"></p><main></main>';
+  host.hidden=true;
+  host.setAttribute('aria-labelledby','perso-title');
+  host.innerHTML='<header><button type="button" data-close>← Retour</button><h2 id="perso-title" tabindex="-1">PERSO - Budget & Soins ♡</h2></header><nav aria-label="Budget et soins personnels"></nav><p data-status role="status"></p><main></main>';
   document.body.append(host);
   const main=host.querySelector('main'), nav=host.querySelector('nav'), status=host.querySelector('[data-status]');
-  let state=null, owner=null, busy=false, active='Aujourd’hui', month=iso().slice(0,7), board='wishes';
+  let state=null, owner=null, busy=false, active='Vision board', month=iso().slice(0,7), board='wishes';
   let loading;
   function refreshDashboard(){
     const preview=document.querySelector('.care-dashboard-card p');
@@ -78,12 +80,19 @@
     return pending.promise;
   }
 
-  async function open(section='Aujourd’hui'){
-    if(!userRef||!currentUser||!chargementReussi){toast('Connecte-toi pour ouvrir Soins & beauté');return;}
+  async function open(section='Vision board',navigate=true){
+    if(!userRef||!currentUser||!chargementReussi){toast('Connecte-toi pour ouvrir PERSO');return;}
     active=section;
-    if(!host.open) host.showModal();
+    const opening=host.hidden;
+    if(opening&&navigate&&location.hash!=='#perso') history.pushState({...history.state,emmaPerso:true},'','#perso');
+    host.hidden=false;
+    document.body.classList.add('care-page-open');
+    if(opening){
+      window.scrollTo(0,0);
+      host.querySelector('h2').focus({preventScroll:true});
+    }
     status.textContent='Chargement…';
-    if(!await load()){status.textContent='Impossible de charger Soins & beauté.';return;}
+    if(!await load()){status.textContent='Impossible de charger PERSO.';return;}
     status.textContent='';
     render();
   }
@@ -107,7 +116,7 @@
       state=next;
       refreshDashboard();
       status.textContent='';
-      if(host.open) render();
+      if(!host.hidden) render();
       return true;
     }catch(error){status.textContent=error.message||'Enregistrement impossible.';return false;}
     finally{busy=false;}
@@ -489,15 +498,30 @@
       else data.wishes=data.wishes.filter(item=>item.id!==key);
     });
   };
-  host.querySelector('[data-close]').onclick=()=>host.close();
+  function hidePage(){
+    host.hidden=true;
+    document.body.classList.remove('care-page-open');
+  }
+  host.querySelector('[data-close]').onclick=()=>{
+    if(history.state?.emmaPerso) history.back();
+    else{
+      if(location.hash==='#perso') history.replaceState(history.state,'',location.pathname+location.search);
+      hidePage();
+    }
+  };
+  window.addEventListener('popstate',()=>{
+    if(location.hash==='#perso') open('Vision board',false);
+    else hidePage();
+  });
   window.EmmaPersonalCare={open,planningCare,recordCare,attachDashboard(aside){
     if(aside.querySelector('.care-dashboard-card')) return;
     const card=document.createElement('section');
     card.className='refonte-preview care-dashboard-card';
-    card.innerHTML='<h3>Soins & beauté</h3><p>Ma routine du jour</p><button class="btn bg bsm" type="button">Ouvrir Soins & beauté</button>';
-    card.querySelector('button').onclick=()=>open();
+    card.innerHTML='<h3>PERSO - Budget & Soins ♡</h3><p>Ma routine du jour</p><div class="care-dashboard-actions"><button class="btn bg bsm" type="button" data-care="Vision board">Vision board</button><button class="btn bg bsm" type="button" data-care="Mon budget">Mon budget</button><button class="btn bg bsm" type="button" data-care="Aujourd’hui">Aujourd’hui</button></div>';
+    for(const shortcut of card.querySelectorAll('[data-care]')) shortcut.onclick=()=>open(shortcut.dataset.care);
     aside.append(card);
+    if(location.hash==='#perso'&&host.hidden) open('Vision board',false);
     load().then(ok=>{if(ok&&card.isConnected) refreshDashboard();});
   }};
-  auth.onAuthStateChanged(user=>{if(!user||owner&&owner!==userRef){state=null;owner=null;host.close();main.replaceChildren();}});
+  auth.onAuthStateChanged(user=>{if(!user||owner&&owner!==userRef){state=null;owner=null;hidePage();main.replaceChildren();}});
 })();
