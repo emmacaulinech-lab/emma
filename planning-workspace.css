@@ -359,3 +359,36 @@ dialog.day-workspace::backdrop {
 .day-workspace details.day-workspace-done:has(.day-workspace-room-tasks) > summary {
   opacity: .55;
 }
+
+
+.nutrition-food-row,
+.nutrition-next-card:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: .85rem;
+}
+.nutrition-food-row {
+  margin: .55rem 0 .85rem;
+  overflow-wrap: anywhere;
+}
+.nutrition-food-row button { display: block; margin-top: .35rem; }
+.nutrition-food-art {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 3.5rem;
+  aspect-ratio: 1;
+  border-radius: 1rem;
+  background: #ffffffa6;
+  font-size: 2rem;
+}
+.nutrition-next-card {
+  margin: 0 0 1rem;
+  padding: 1rem;
+  border-radius: 1.2rem;
+  border: 1px solid #ffffffcf;
+  background: linear-gradient(135deg, #f9dfaebd, #f7d3e4b3 65%, #ffffffb0);
+}
+.nutrition-next-card h3 { margin: 0 0 .35rem; }
+.nutrition-next-card p { margin: .4rem 0 .65rem; }
+.nutrition-next-card .nutrition-food-art { width: 4rem; font-size: 2.35rem; }

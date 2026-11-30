@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   const homeModule = import('./modules/day-planning-home.js?v=40');
-  const glowModule = import('./modules/day-planning-glow.js?v=33');
+  const glowModule = import('./modules/day-planning-glow.js?v=34');
   Promise.all([homeModule, glowModule]).then(([home, glow]) => {
     const oldPlanning = renderHubPlanningMini;
     const oldJournalDay = renderJAujourdhui;
@@ -529,6 +529,8 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
           name:recipe.nom, reason:recipe.portions ? recipe.portions + ' portion(s)' : '', emoji:recipe.emoji,
           ingredients:recipe.ingredients, steps:recipe.etapes || recipe.steps,
         })),
+        todayMeals: () => nutritionJourSaisieGlow(dateLocaleISO()).repas || [],
+        edit: meal => ouvrirConsommationV2Glow(meal.type, null, dateLocaleISO(), meal.id),
         history: () => renderHistoriqueNutritionGlow(),
         async analyze(type, text) {
           const result = await demanderJSONNutritionGlow(
@@ -551,7 +553,8 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
             '. Objectifs : soutenir la progression fessiers et les séances, taille fine, repas équilibrés et assez nourrissants. Ne promets pas de résultat localisé ni de restriction calorique. ' +
             'Évite les repas récents et réutilise une recette enregistrée pertinente si possible. Goûts : fond de veau, ail, échalotes, herbes de Provence. ' +
             'Évite citron, asperges grillées, paprika, crevettes, brocoli, tofu, soja, gingembre, panais, champignons, curry, pois chiches, lentilles, tomates crues, saucisses, porc cuit, lait, avoine, noix, feta, thon, olives et miel ; pas de viande rouge le midi. ' +
-            JSON.stringify({recipes,recent,sport:{minutes:sport.minutes,seances:sport.seances}}) +
+            'Tiens compte des repas notés aujourd’hui pour varier les idées, sans demander de compensation et sans conclure à un excès à partir d’un journal incomplet. ' +
+            JSON.stringify({recipes,recent,todayMeals:nutritionJourSaisieGlow(dateLocaleISO()).repas||[],sport:{minutes:sport.minutes,seances:sport.seances}}) +
             ' ' + quantityInstructions + 'Réponds {"ideas":[{"name":"plat","reason":"raison courte","emoji":"🍓","recipeId":null,"ingredients":[{"nom":"aliment","quantite":100,"unite":"g"}],"steps":["étape"]}]}. Quantités pour une portion.',
             'EMMA cherche ton repas…');
           const ideas = (Array.isArray(result?.ideas) ? result.ideas : []).slice(0, 3)

@@ -49,6 +49,66 @@ const mealTypes = [
   ['diner', '🍽️', 'Dîner'],
 ]
 
+const foodDrawings = [
+  [/pancake|crepe|gaufre/, '🥞'],
+  [/wrap|tortilla|taco/, '🌯'],
+  [/sandwich|tartine|toast/, '🥪'],
+  [/pizza/, '🍕'],
+  [/pate[s]? |spaghetti|penne|tagliatelle|lasagne/, '🍝'],
+  [/soupe|veloute|bouillon/, '🥣'],
+  [/salade|crudite/, '🥗'],
+  [/riz|risotto/, '🍚'],
+  [/oeuf|omelette/, '🍳'],
+  [/poulet|dinde/, '🍗'],
+  [/poisson|saumon|cabillaud/, '🐟'],
+  [/cookie|biscuit|chocolat/, '🍪'],
+  [/gateau|brownie|muffin/, '🧁'],
+  [/croissant|viennoiserie|brioche/, '🥐'],
+  [/yaourt|skyr|fromage blanc/, '🥣'],
+  [/pomme|poire|banane|fraise|fruit/, '🍎'],
+  [/jus|soda|sirop/, '🧃'],
+]
+const plainFood = value => String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/œ/g, 'oe')
+const foodNames = meal => (Array.isArray(meal.aliments) ? meal.aliments : []).map(item => typeof item === 'string' ? item : item?.nom).filter(Boolean)
+const validDrawing = value => /^\p{Extended_Pictographic}\uFE0F?$/u.test(value || '')
+
+export function mealDrawing(meal, fallback = '🍽️') {
+  if (validDrawing(meal.emoji)) return meal.emoji
+  const title = plainFood(meal.nom || meal.name)
+  const ingredients = plainFood(foodNames(meal).join(' '))
+  return foodDrawings.find(([pattern]) => pattern.test(title))?.[1] ||
+    foodDrawings.find(([pattern]) => pattern.test(ingredients))?.[1] || fallback
+}
+
+export function nextMealIdea(meals, hour) {
+  if (!meals.length || meals.some(meal => meal.type === 'diner')) return null
+  let type = 'diner'
+  if (hour < 11 && !meals.some(meal => meal.type === 'petit-dejeuner')) type = 'petit-dejeuner'
+  else if (hour < 15 && !meals.some(meal => meal.type === 'dejeuner')) type = 'dejeuner'
+  else if (hour >= 15 && hour < 18 && !meals.some(meal => meal.type === 'collation')) type = 'collation'
+
+  const sweet = meals.some(meal => /\b(soda|bonbon|cookie|gateau|brownie|nutella|sirop|viennoiserie|brioche|croissant|compote sucree|yaourt sucre|jus de fruit)/.test(
+    plainFood([meal.nom, ...foodNames(meal)].join(' '))))
+  const alternatives = {
+    'petit-dejeuner': [['Tartines et œufs brouillés', '🍳'], ['Tartine au fromage frais et œuf au plat', '🥪']],
+    dejeuner: [['Wrap au poulet et carottes râpées', '🌯'], ['Riz au poulet et haricots verts', '🍚']],
+    collation: [['Tartine au fromage frais', '🥪'], ['Œuf dur et tartine', '🥚']],
+    diner: [['Poulet rôti, pommes de terre et haricots verts', '🍗'], ['Omelette aux herbes et pommes de terre', '🍳']],
+  }
+  const eaten = plainFood(meals.map(meal => [meal.nom, ...foodNames(meal)].join(' ')).join(' '))
+  const [name, emoji] = alternatives[type][/poulet|wrap|fromage frais|oeufs brouilles/.test(eaten) ? 1 : 0]
+  const reason = sweet
+    ? 'Tu as noté quelque chose de sucré aujourd’hui. Si tu as envie de varier, voici une idée salée pour la suite.'
+    : 'Si tu as faim plus tard, voici une idée pour ton prochain repas.'
+  return { type, name, emoji, reason }
+}
+
+function foodIllustration(root, emoji) {
+  const icon = element(root, 'span', emoji)
+  icon.className = 'nutrition-food-art'
+  icon.setAttribute('aria-hidden', 'true')
+}
+
 function recipeDetails(root, recipe, emoji) {
   const card = element(root, 'details', '')
   card.className = 'nutrition-recipe'
@@ -72,6 +132,11 @@ export function mountNutritionAdvice(root, bridge) {
   actions.className = 'day-workspace-actions'
   const grid = element(root, 'div', '')
   grid.className = 'nutrition-meal-grid'
+  const next = element(root, 'section', '')
+  next.className = 'nutrition-next-card'
+  const meals = bridge.todayMeals?.() || []
+  const idea = nextMealIdea(meals, new Date().getHours())
+  next.hidden = !idea
   const result = element(root, 'section', '')
   result.className = 'nutrition-results'
   let request = 0
@@ -145,13 +210,31 @@ export function mountNutritionAdvice(root, bridge) {
     const card = element(grid, 'section', '')
     card.className = 'nutrition-meal-card'
     card.dataset.meal = type
-    const icon = element(card, 'span', emoji)
-    icon.setAttribute('aria-hidden', 'true')
+    const logged = meals.filter(meal => meal.type === type)
+    if (!logged.length) foodIllustration(card, emoji)
     element(card, 'h3', label)
+    for (const meal of logged) {
+      const row = element(card, 'div', '')
+      row.className = 'nutrition-food-row'
+      foodIllustration(row, mealDrawing(meal, emoji))
+      const details = element(row, 'div', '')
+      element(details, 'strong', meal.nom || foodNames(meal).join(' · ') || 'Repas enregistré')
+      if (meal.id && bridge.edit) button(details, 'Modifier', () => bridge.edit(meal))
+    }
     const choices = element(card, 'div', '')
     choices.className = 'day-workspace-actions'
     button(choices, 'Me donner des idées', () => suggest(type, emoji, label))
     button(choices, 'Noter mon repas', () => manual(type, label))
+  }
+
+  if (idea) {
+    foodIllustration(next, idea.emoji)
+    const details = element(next, 'div', '')
+    const [, emoji, label] = mealTypes.find(([type]) => type === idea.type)
+    element(details, 'h3', 'Pour la suite · ' + label)
+    element(details, 'strong', idea.name)
+    element(details, 'p', idea.reason)
+    button(details, 'Voir d’autres idées', () => suggest(idea.type, emoji, label))
   }
 
   button(actions, 'Mes recettes', () => {
