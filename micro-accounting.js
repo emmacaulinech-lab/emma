@@ -435,17 +435,126 @@
     return result;
   };
 
+  let treasuryPlans=null;
+  let treasuryLoading=false;
+  const addMonth=month=>{
+    const [year,index]=month.split('-').map(Number);
+    return new Date(Date.UTC(year,index,1)).toISOString().slice(0,7);
+  };
+  const treasuryKey=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+  const bankAmount=row=>Math.round(Number(row.montant)*100);
+  const balanceParts=(plan,month,bank)=>{
+    const actual=bank.filter(row=>row.date>plan.asOf&&row.date.startsWith(month+'-')&&Number.isFinite(bankAmount(row)));
+    const matched=new Map();
+    const used=new Set();
+    plan.items.forEach((item,index)=>{
+      const candidates=actual.filter(row=>!used.has(row)&&bankAmount(row)===item.amount&&row.date>=item.date&&row.date<=(item.until||item.date)&&
+        treasuryKey([row.nom,row.lib,row.label,row.libelle,row.description,row.desc,row.intitule,row.texte].filter(Boolean).join(' ')).includes(treasuryKey(item.label)));
+      if(candidates.length===1){matched.set(index,candidates[0]);used.add(candidates[0]);}
+    });
+    const projected=plan.items.filter((item,index)=>!matched.has(index));
+    const simulate=(includeExpected=false)=>{
+      let balance=plan.opening, shortfall=0, first='';
+      const entries=[...actual.map(row=>({date:row.date,amount:bankAmount(row)})),
+        ...projected.filter(item=>item.amount<0||includeExpected&&item.amount>0)];
+      entries.sort((a,b)=>a.date.localeCompare(b.date)||a.amount-b.amount);
+      const weeks=entries.map(item=>{
+        balance+=item.amount;
+        if(balance<0&&!first) first=item.date;
+        shortfall=Math.max(shortfall,-balance);
+        return {date:item.date,balance};
+      });
+      return {balance,shortfall,first,weeks};
+    };
+    return {matched,simulate};
+  };
+
+  function treasuryEditor(month,plan){
+    setEditor('Échéances et solde de départ',`<form data-treasury>
+      <label>Solde disponible (€) <input name="opening" type="number" step=".01" required value="${plan?plan.opening/100:''}"></label>
+      <label>Solde constaté au soir du <input name="asOf" type="date" required value="${escape(plan?.asOf||today())}"></label>
+      <label>Échéances prévues <textarea name="items" rows="8" placeholder="JJ ; Libellé ; -Montant ; dernier jour (facultatif) ; mensuel (facultatif)">${escape((plan?.items||[]).map(item=>[item.date.slice(-2),item.label,item.amount===null?'':item.amount/100,item.until?.slice(-2)||'',item.repeat?'mensuel':''].join(' ; ')).join('\n'))}</textarea></label>
+      <p>Une ligne par échéance. Indique un montant négatif pour un débit, positif pour un dépôt ou un versement attendu. Laisse le montant vide s’il reste à confirmer.</p>
+      <button class="btn bd">Enregistrer</button></form>`);
+    const form=editor.querySelector('[data-treasury]');
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const values=new FormData(form);
+      const opening=Math.round(Number(values.get('opening'))*100),asOf=values.get('asOf');
+      const [year,number]=month.split('-').map(Number);
+      const last=new Date(Date.UTC(year,number,0)).getUTCDate();
+      const date=day=>month+'-'+String(day).padStart(2,'0');
+      const submit=form.querySelector('button');
+      submit.disabled=true;
+      try{
+        if(!Number.isSafeInteger(opening)||!asOf||asOf>today()||asOf>=addMonth(month)+'-01') throw Error('Vérifie le solde et sa date.');
+        const items=values.get('items').split(/\r?\n/).filter(line=>line.trim()).map((line,i)=>{
+          const [start,label,value='',end='',repeat='']=line.split(';').map(part=>part.trim());
+          const amount=value===''?null:Math.round(Number(value.replace(',','.'))*100);
+          if(!/^\d{1,2}$/.test(start)||+start<1||+start>last||!label||amount!==null&&!Number.isSafeInteger(amount)||
+            end&&(!/^\d{1,2}$/.test(end)||+end<+start||+end>last)||repeat&&repeat!=='mensuel') throw Error('Vérifie la ligne '+(i+1)+'.');
+          return {date:date(+start),label,amount,until:end?date(+end):'',repeat:repeat==='mensuel'};
+        });
+        const plan={opening,asOf,items};
+        await settings().set(emmaMicroFirestoreData({treasuryPlans:{[month]:plan}}),emmaMicroFirestoreData({merge:true}));
+        treasuryPlans={...treasuryPlans,[month]:plan};
+        closeEditor();
+        renderRecap();
+      }catch(error){modalStatus.textContent=error.message;}
+      finally{submit.disabled=false;}
+    };
+  }
+
+  function renderTreasury(card,month,weeks){
+    const block=document.createElement('section');
+    block.className='micro-billing';
+    block.style.padding='1rem';
+    const plan=treasuryPlans?.[month];
+    const next=addMonth(month);
+    const nextPlan=treasuryPlans?.[next];
+    const reserveItems=nextPlan?.items||plan?.items.filter(item=>item.repeat)||[];
+    const reserve=reserveItems.filter(item=>Number(item.date.slice(-2))<=7&&item.amount<0).reduce((sum,item)=>sum-item.amount,0);
+    const summary=plan?balanceParts(plan,month,DB.banque):null;
+    const safe=summary?.simulate();
+    const expected=summary?.simulate(true);
+    block.innerHTML=`<h3>Trésorerie prévisionnelle</h3>
+      ${plan?`<p><strong>Manque maximum avant les débits · ${money(safe.shortfall)}</strong>${safe.first?' · dès le '+escape(safe.first):''}</p>
+      ${expected.shortfall!==safe.shortfall?`<p>Si les entrées prévues sont créditées à temps · ${money(expected.shortfall)}</p>`:''}
+      <ul>${plan.items.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(item=>{
+        const settled=summary.matched.get(plan.items.indexOf(item));
+        return `<li>${escape(item.date)}${item.until?' au '+escape(item.until.slice(-2)):''} · ${escape(item.label)} · ${item.amount===null?'Montant à confirmer':money(Math.abs(item.amount))} · ${settled?(item.amount<0?'Payée':'Créditée')+' le '+escape(settled.date):item.amount>0?'Entrée attendue':'Prévue'}</li>`;
+      }).join('')}</ul>
+      <details><summary>Solde estimé par semaine</summary><ul>${weeks.map(week=>{
+        const [year,index]=month.split('-').map(Number);
+        const rows=safe.weeks.filter(row=>inSem(row.date,year,index,week.s,week.e));
+        return rows.length?`<li>Jours ${week.s} à ${week.e} · ${money(rows.at(-1).balance)}</li>`:'';
+      }).join('')}</ul></details>
+      <p><strong>À garder pour début ${escape(next)} · ${money(reserve)}</strong>${reserve?' · Reste à constituer : '+money(Math.max(0,reserve-safe.balance)):''}</p>`
+      :'<p>Renseigne le solde et les échéances pour calculer le montant à couvrir.</p>'}
+      <button type="button" class="btn bg bsm">Gérer les échéances</button>`;
+    block.querySelector('button').onclick=()=>treasuryEditor(month,plan);
+    card.before(block);
+  }
+
   const originalRecap=renderRecap;
   renderRecap=function(){
     const result=originalRecap.apply(this,arguments);
     const linked=DB.banque.filter(row=>row.microInvoice);
     const recap=document.getElementById('recapC');
+    if(treasuryPlans===null&&!treasuryLoading){
+      treasuryLoading=true;
+      settings().get().then(snapshot=>{
+        treasuryPlans=snapshot.data()?.treasuryPlans||{};
+        if(document.getElementById('recapC')?.isConnected) renderRecap();
+      }).catch(()=>{}).finally(()=>{treasuryLoading=false;});
+    }
     for(const card of recap.querySelectorAll('.card')){
       const header=card.querySelector('[onclick^="openSemaine"]');
       const month=header?.getAttribute('onclick').match(/openSemaine\('([0-9-]+)'/)?.[1];
       if(!month) continue;
       const [year,index]=month.split('-').map(Number);
       const weeks=semainesDuMois(year,index);
+      if(treasuryPlans!==null) renderTreasury(card,month,weeks);
       const tbody=card.querySelector('tbody');
       const anchor=[...tbody.rows].find(row=>row.cells[0]?.textContent.includes('CA NET TOTAL'));
       if(!anchor) continue;
