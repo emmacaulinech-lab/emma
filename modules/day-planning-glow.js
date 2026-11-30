@@ -109,10 +109,141 @@ function foodIllustration(root, emoji) {
   icon.setAttribute('aria-hidden', 'true')
 }
 
+const plateIngredients = [
+  [/saumon/, 'salmon'], [/steak|boeuf|bœuf/, 'steak'],
+  [/tarte.*tomate|quiche/, 'tart'], [/genoise|nutella|gateau|brownie/, 'cake'],
+  [/haricot[s]? vert/, 'beans'], [/riz|basmati|semoule/, 'rice'],
+  [/poulet|dinde/, 'chicken'], [/pomme[s]? de terre|frite/, 'potatoes'],
+  [/wrap|tortilla|taco/, 'wrap'], [/tartine|toast|sandwich/, 'bread'],
+  [/oeuf|omelette/, 'egg'], [/carotte/, 'carrot'],
+  [/pancake|crepe|gaufre/, 'pancakes'], [/pate[s]?(?: |$)|spaghetti|penne/, 'pasta'],
+  [/salade|epinard|courgette/, 'greens'], [/tomate/, 'tomato'],
+  [/skyr|yaourt|fromage blanc/, 'yogurt'], [/banane|fraise|fruit|pomme(?![s]? de terre)/, 'fruit'],
+]
+
+export function plateParts(meal) {
+  const title = plainFood(meal.nom || meal.name)
+  const ingredients = plainFood([...foodNames(meal), ...(meal.items || []).map(item => item.nom)].join(' '))
+  const fromTitle = plateIngredients.filter(([pattern]) => pattern.test(title)).map(([, key]) => key)
+  const composite = fromTitle.some(key => ['cake','tart','wrap','pancakes','bread'].includes(key))
+  const extra = composite ? [] : plateIngredients.filter(([pattern]) => pattern.test(ingredients)).map(([, key]) => key)
+  const parts = [...new Set([...fromTitle, ...extra])]
+  return (parts.includes('tart') ? parts.filter(key => key !== 'tomato') : parts).slice(0, 4)
+}
+
+function plateIllustration(root, meal) {
+  const canvas = element(root, 'canvas', '')
+  canvas.className = 'nutrition-food-art'
+  canvas.width = canvas.height = 144
+  canvas.setAttribute('aria-hidden', 'true')
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  ctx.scale(2, 2)
+  function oval(x, y, w, h, color) {
+    ctx.fillStyle = color
+    ctx.beginPath()
+    ctx.ellipse(x, y, w, h, 0, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  function shape(points, color) {
+    ctx.fillStyle = color
+    ctx.beginPath()
+    points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))
+    ctx.closePath()
+    ctx.fill()
+  }
+  function line(x, y, x2, y2, color, width = 2) {
+    ctx.beginPath()
+    ctx.strokeStyle = color
+    ctx.lineWidth = width
+    ctx.lineCap = 'round'
+    ctx.moveTo(x, y)
+    ctx.lineTo(x2, y2)
+    ctx.stroke()
+  }
+  const grains = (colors, count = 12) => {
+    oval(0, 1, 13, 9, colors[0])
+    for (let i = 0; i < count; i++) {
+      const angle = i * 2.4
+      const radius = Math.sqrt(i / count)
+      oval(Math.cos(angle)*12*radius, Math.sin(angle)*8*radius, 2.2, 1.1, colors[1])
+    }
+  }
+  const painters = {
+    salmon() {
+      shape([[-14,4],[-11,-8],[12,-9],[16,2],[9,9],[-11,9]], '#ee957c')
+      for (let i=-8;i<12;i+=6) line(i,-5,i-3,5,'#ffcab0',1.4)
+    },
+    steak() {
+      oval(0, 2, 14, 9, '#93583e')
+      oval(0, -1, 13, 8, '#b47853')
+      for (let i=-8;i<10;i+=5) line(i,-4,i+3,3,'#784732',1.4)
+    },
+    tart() {
+      shape([[-13,8],[-6,-10],[14,-3],[9,9]], '#d59b59')
+      shape([[-10,4],[-5,-8],[12,-3],[7,5]], '#f4ba70')
+      oval(-3,-2,3,2,'#e96d62'); oval(4,0,3,2,'#e96d62')
+    },
+    cake() {
+      shape([[-13,-3],[-5,-10],[14,-5],[14,8],[-13,8]], '#e9a665')
+      shape([[-13,0],[14,-2],[14,2],[-13,4]], '#8b523d')
+      shape([[-13,-3],[-5,-10],[14,-5],[6,0]], '#a96c51')
+      for (const i of [-9,-4,2,7]) oval(i,6,1,1,'#fbcc92')
+    },
+    beans() {
+      for (let i=0;i<5;i++) line(-10+i*3,7-i*2,5+i*2,-3-i,'#76a561',3)
+    },
+    rice: () => grains(['#f0dfba','#fff8e5'], 20),
+    chicken: () => { oval(-1,0,12,9,'#d7965e'); line(8,3,15,7,'#f2d4ab',4); oval(-4,-3,5,3,'#e8af75') },
+    potatoes: () => grains(['#e6b969','#ffdb91'], 8),
+    wrap: () => { shape([[-13,-6],[9,-10],[15,5],[-7,10]],'#dbac78'); oval(-8,-3,6,5,'#83a965'); oval(-9,-4,2,2,'#e9816c') },
+    bread: () => { oval(0,0,14,10,'#be8654'); oval(0,-1,11,7,'#f2ce9e'); oval(1,-1,8,4,'#ffebcb') },
+    egg: () => { oval(0,0,13,9,'#fff9e9'); oval(2,-1,5.5,5,'#eebc56') },
+    carrot: () => { for(let i=0;i<4;i++) line(-11+i*3,6-i*3,9,2-i*2,'#e9995c',3) },
+    pancakes: () => { for(let i=6;i>=-6;i-=4) oval(0,i,13,5,'#d89b55'); oval(0,-7,12,4,'#f0bd77'); oval(0,-8,3,1.8,'#f8df9a') },
+    pasta: () => grains(['#e7af69','#f9cf88']),
+    greens: () => grains(['#8aaf76','#bad295']),
+    tomato: () => { oval(0,0,11,8,'#e47665'); oval(0,0,7,5,'#f7977e'); oval(0,0,2,2,'#ffd39c') },
+    yogurt: () => { oval(0,2,13,9,'#dfafab'); oval(0,-1,12,6,'#fff4dc'); oval(2,-2,3,2,'#d78589') },
+    fruit: () => grains(['#edaa83','#ffcd9e'], 9),
+  }
+  oval(36, 39, 30, 27, '#dfc9be')
+  oval(36, 35, 30, 27, '#fff7ef')
+  oval(36, 35, 25, 22, '#f4e3d8')
+  const parts = plateParts(meal)
+  if (!parts.length) {
+    line(30, 25, 30, 44, '#b78f82')
+    line(37, 25, 37, 44, '#b78f82')
+    line(43, 25, 43, 44, '#b78f82')
+    return
+  }
+  const layout = [[], [[36,35,1.48]], [[25,30,.95],[46,42,.95]],
+    [[26,28,1],[48,31,.78],[36,47,.86]], [[25,26,.8],[47,27,.8],[24,44,.8],[46,45,.8]]][parts.length]
+  parts.forEach((part, i) => {
+    const [x,y,scale] = layout[i]
+    ctx.save()
+    ctx.translate(x,y)
+    ctx.scale(scale,scale)
+    painters[part]()
+    ctx.restore()
+  })
+}
+
+export function dailyMealComment(meals) {
+  if (!meals.length) return 'Note un premier repas pour recevoir un commentaire sur ta journée.'
+  const recorded = meals.filter(meal => typeof meal.conseil === 'string' && meal.conseil.trim())
+    .sort((a,b) => String(b.enregistreLe || b.heure || '').localeCompare(String(a.enregistreLe || a.heure || '')))
+  if (recorded.length) return recorded[0].conseil.trim()
+  const names = meals.map(meal => meal.nom || foodNames(meal).join(' et ')).filter(Boolean)
+  return names.length
+    ? 'Tu as noté '+new Intl.ListFormat('fr').format(names)+'. Tu peux demander un conseil en fonction de ces repas et de tes objectifs.'
+    : 'Tes repas sont notés. Tu peux demander un conseil en fonction de ta journée.'
+}
+
 function recipeDetails(root, recipe, emoji) {
   const card = element(root, 'details', '')
   card.className = 'nutrition-recipe'
-  element(card, 'summary', emoji + ' ' + recipe.name)
+  element(card, 'summary', [emoji, recipe.name].filter(Boolean).join(' '))
   if (recipe.reason) element(card, 'p', recipe.reason)
   if (recipe.ingredients?.length) {
     const list = element(card, 'ul', '')
@@ -137,8 +268,8 @@ export function mountNutritionAdvice(root, bridge) {
   const meals = bridge.todayMeals?.() || []
   const idea = nextMealIdea(meals, new Date().getHours())
   const hour = new Date().getHours()
-  const suggestedType = idea?.type || (hour < 11 ? 'petit-dejeuner' : hour < 15 ? 'dejeuner' : hour < 18 ? 'collation' : 'diner')
-  next.hidden = !idea && meals.some(meal => meal.type === 'diner')
+  const suggestedType = idea?.type || (meals.some(meal => meal.type === 'diner') ? 'collation' : '') || (hour < 11 ? 'petit-dejeuner' : hour < 15 ? 'dejeuner' : hour < 18 ? 'collation' : 'diner')
+  const dinnerLogged = meals.some(meal => meal.type === 'diner')
   const result = element(root, 'section', '')
   result.className = 'nutrition-results'
   let request = 0
@@ -154,7 +285,8 @@ export function mountNutritionAdvice(root, bridge) {
       result.replaceChildren()
       element(result, 'h3', personal ? 'Ton conseil IA · ' + label : 'Idées pour ' + label.toLowerCase())
       for (const idea of ideas) {
-        const card = recipeDetails(result, idea, idea.emoji || emoji)
+        const card = recipeDetails(result, idea, '')
+        plateIllustration(card, idea)
         button(card, 'J’ai mangé ça', () => bridge.log(type, idea))
       }
       if (!ideas.length) element(result, 'p', 'Aucune idée disponible. Réessaie ou ouvre tes recettes.')
@@ -218,7 +350,7 @@ export function mountNutritionAdvice(root, bridge) {
     for (const meal of logged) {
       const row = element(card, 'div', '')
       row.className = 'nutrition-food-row'
-      foodIllustration(row, mealDrawing(meal, emoji))
+      plateIllustration(row, meal)
       const details = element(row, 'div', '')
       element(details, 'strong', meal.nom || foodNames(meal).join(' · ') || 'Repas enregistré')
       if (meal.id && bridge.edit) button(details, 'Modifier', () => bridge.edit(meal))
@@ -229,17 +361,17 @@ export function mountNutritionAdvice(root, bridge) {
     button(choices, 'Noter mon repas', () => manual(type, label))
   }
 
-  if (!next.hidden) {
-    const [, emoji, label] = mealTypes.find(([type]) => type === suggestedType)
-    foodIllustration(next, idea?.emoji || emoji)
-    const details = element(next, 'div', '')
-    element(details, 'h3', 'Pour la suite · ' + label)
-    if (idea) {
-      element(details, 'strong', idea.name)
-      element(details, 'p', idea.reason)
-    }
-    button(details, 'Me conseiller avec l’IA', () => suggest(suggestedType, emoji, label, true))
+  const [, emoji, label] = mealTypes.find(([type]) => type === suggestedType)
+  if (idea) plateIllustration(next, idea)
+  const details = element(next, 'div', '')
+  element(details, 'h3', 'Le mot d’EMMA')
+  element(details, 'p', dailyMealComment(meals))
+  if (idea) {
+    element(details, 'strong', 'Pour la suite · ' + idea.name)
+    if (!meals.some(meal => typeof meal.conseil === 'string' && meal.conseil.trim())) element(details, 'p', idea.reason)
   }
+  button(details, dinnerLogged ? 'Idée de collation avec l’IA' : 'Me conseiller avec l’IA',
+    () => suggest(suggestedType, emoji, label, true))
 
   button(actions, 'Mes recettes', () => {
     request++
