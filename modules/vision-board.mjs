@@ -48,13 +48,14 @@ function makeCanvas(width, height) {
   return canvas;
 }
 
-export async function cutout(source, photoServer) {
+export async function cutout(source, photoServers) {
   let image;
   if (source.startsWith('data:')) image = await loadImage(source);
   else {
     try { image = await loadImage(source, true); }
     catch {
-      image = await loadImage(photoServer + '/.netlify/functions/vision-photo?' + new URLSearchParams({url: source}), true);
+      const route = '/.netlify/functions/vision-photo?' + new URLSearchParams({url: source});
+      image = await Promise.any(photoServers.map(server => loadImage(server + route, true)));
     }
   }
   const scale = Math.min(1, 640 / Math.max(image.naturalWidth, image.naturalHeight));

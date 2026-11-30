@@ -397,9 +397,9 @@
   const boardStickers=new Map();
   const boardModule=()=>import('./modules/vision-board.mjs');
   const hasBoardPhoto=card=>card.photo||url(card.imageUrl);
+  const boardWishes=()=>state.wishes.slice().sort((a,b)=>Number(b.priority)-Number(a.priority)||a.amount-b.amount);
   const boardCards=()=>board==='wishes'
-    ?state.wishes.slice().sort((a,b)=>Number(b.priority)-Number(a.priority)||a.amount-b.amount)
-    :state.entries.filter(item=>item.kind==='pleasure'&&item.show).slice().reverse();
+    ?boardWishes():state.entries.filter(item=>item.kind==='pleasure'&&item.show).slice().reverse();
 
   function boardSticker(card, engine, account){
     const cacheKey=JSON.stringify([currentUser.uid, card.id, card.photo, card.imageUrl]);
@@ -410,8 +410,12 @@
           ?(await account.collection('modules').doc('personalCarePhoto-'+card.photo).get()).data()?.data
           :url(card.imageUrl);
         if(!image) throw Error('Ajoute une photo à cette envie.');
-        const server=location.hostname.endsWith('emmacaulinech.netlify.app')?location.origin:'https://emmacaulinech.netlify.app';
-        return engine.cutout(image,server);
+        const photoServers=location.hostname.endsWith('emmacaulinech.netlify.app')?[location.origin]:[
+          'https://emmacaulinech.netlify.app',
+          // GitHub Pages serves the app. Netlify provides the retailer image function.
+          'https://deploy-preview-71--emmacaulinech.netlify.app'
+        ];
+        return engine.cutout(image,photoServers);
       })().catch(error=>{boardStickers.delete(cacheKey);throw error;});
       boardStickers.set(cacheKey,request);
     }
@@ -461,7 +465,7 @@
 
   function renderBoard(){
     const funds=budget(state,iso().slice(0,7));
-    const suggestion=state.wishes.find(item=>item.amount>0&&item.amount<=funds.available);
+    const suggestion=boardWishes().find(item=>item.amount>0&&item.amount<=funds.available);
     const cards=boardCards();
     main.innerHTML=`<div class="care-golden"><div class="care-heading"><div><h3>Vision board</h3>
       <p>${money(Math.max(0,funds.amounts.plaisir))} du mois + ${money(Math.max(0,funds.reserve))} d’épargne</p>
