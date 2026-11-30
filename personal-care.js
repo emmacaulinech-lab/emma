@@ -387,9 +387,35 @@
       <div><div class="care-heading"><strong>${escape(card.name)}</strong><span>${card.amount>0?money(card.amount):'Prix à renseigner'}</span></div>
       ${board==='wishes'&&card.amount>funds.available?`<p>Il te manque ${money(card.amount-funds.available)}</p>`:''}
       <div class="care-toolbar">${card.link?`<a href="${escape(url(card.link))}" target="_blank" rel="noopener">Voir le produit ↗</a>`:''}
-      ${board==='wishes'?button('buy:'+card.id,'J’ai acheté',true)+button('priority:'+card.id,card.priority?'♥ Prioritaire':'♡ Priorité'):''}
+      ${board==='wishes'?button('buy:'+card.id,'J’ai acheté',true)+button('priority:'+card.id,card.priority?'♥ Prioritaire':'♡ Priorité')+button('wish-reminder:'+card.id,'Rappel Apple'):''}
       <details><summary>Options</summary>${card.photo||card.imageUrl?button('remove-photo:'+card.id,'Retirer la photo'):''}${button('remove-card:'+card.id,'Retirer du mur')}</details></div></div></article>`).join('')||'<p>Les photos que tu ajoutes apparaîtront ici.</p>'}</div></div>`;
     hydratePhotos();
+  }
+
+  function purchaseReminderURL(name, day, time, now=Date.now()){
+    const when=new Date(day+'T'+time);
+    if(!Number.isFinite(when.getTime())||when.getTime()<=now) throw Error('Choisis une date et une heure à venir.');
+    const title='Racheter '+name.replace(/[\r\n]+/g,' ');
+    const params=new URLSearchParams({name:'EMMA – Ajouter un rappel',input:'text',text:title+'\n'+when.toISOString()});
+    return 'shortcuts://run-shortcut?'+params.toString().replace(/\+/g,'%20');
+  }
+
+  function purchaseReminderForm(product){
+    if(!product) return;
+    const nextHour=new Date();
+    nextHour.setMinutes(0,0,0);
+    nextHour.setHours(nextHour.getHours()+1);
+    const localDate=new Date(nextHour.getTime()-nextHour.getTimezoneOffset()*60000).toISOString();
+    status.textContent='';
+    const node=form('Rappel Apple',
+      '<p>Racheter '+escape(product.name)+'</p>'+
+      field('Date','date','date',localDate.slice(0,10),'required')+
+      field('Heure','time','time',localDate.slice(11,16),'required'),values=>{
+        const destination=purchaseReminderURL(product.name,values.get('date'),values.get('time'));
+        status.textContent='Vérifie le rappel dans Rappels ou Calendrier Apple.';
+        window.location.href=destination;
+      });
+    node.querySelector('footer button:last-child').textContent='Ouvrir dans Raccourcis';
   }
 
   function wishForm(product){
@@ -414,7 +440,7 @@
       <div><small>${escape(product.category)}${product.empty?' · Vide':''}</small><h3>${escape(product.name)}</h3><p>${escape(product.use)}</p>
       ${product.ingredients?'<details><summary>Ingrédients</summary><p>'+escape(product.ingredients)+'</p></details>':''}
       <div class="care-toolbar">${button('edit-product:'+product.id,'Modifier')}
-      ${button((product.empty?'restock:':'empty:')+product.id,product.empty?'De nouveau en stock':'Vide')}${button('repurchase:'+product.id,'À racheter')}</div></div></article>`).join('')||'<p>Ajoute les produits que tu possèdes pour composer tes routines.</p>'}</div>`;
+      ${button((product.empty?'restock:':'empty:')+product.id,product.empty?'De nouveau en stock':'Vide')}${button('repurchase:'+product.id,'À racheter')}${button('product-reminder:'+product.id,'Rappel Apple')}</div></div></article>`).join('')||'<p>Ajoute les produits que tu possèdes pour composer tes routines.</p>'}</div>`;
     hydratePhotos();
   }
 
@@ -721,6 +747,10 @@
     if(!action||!state||busy) return;
     const [name,key]=action.split(':');
     if(name==='done') return confirmRoutine(state.routines.find(item=>item.id===key));
+    if(name==='product-reminder'||name==='wish-reminder'){
+      const collection=name==='product-reminder'?state.products:state.wishes;
+      return purchaseReminderForm(collection.find(item=>item.id===key));
+    }
     if(name==='repurchase') return wishForm(state.products.find(item=>item.id===key));
     if(name==='empty'||name==='restock') return save(data=>{
       const product=data.products.find(item=>item.id===key);
