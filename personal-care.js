@@ -511,6 +511,7 @@
     ['serum','Sérum',1,/serum/],
     ['eye','Contour des yeux',1,/contour des yeux|eye treatment|eye gel|eye cream/],
     ['cream','Crème visage',1,/hydratant|hydratante|facial cream|capsule cream/],
+    ['nightFinish','Soin de finition du soir',1,/skin therapy/],
     ['mask','Masque de nuit',2,/sleeping mask|overnight wrapping|masque de nuit|bio.collagen radiance/],
     ['base','Base',1,/face base|base de maquillage|primer/],
     ['foundation','Fond de teint',3,/fond de teint|foundation|double wear/],
@@ -520,6 +521,7 @@
     ['powder','Poudre',1,/poudre|powder|airbrush flawless finish/]
   ];
   function productRole(product){
+    if(/\bskin therapy\b/.test(normalize(product.name))) return 'nightFinish';
     if(product.role) return product.role;
     if(['Autobronzant','Corps','Cheveux'].includes(product.category)) return '';
     const name=normalize(product.name);
@@ -550,7 +552,8 @@
         +Number(goals.includes('matte')&&/matifiant|fini mat/.test(text))
         +Number(goals.includes('eyes')&&/fatigue|cernes|correcteur/.test(text));
     };
-    const pick=(role,allowed=()=>true)=>byRole(role).filter(allowed).sort((a,b)=>score(b)-score(a)||(counts.get(a.id)||0)-(counts.get(b.id)||0))[0];
+    const rank=(a,b)=>score(b)-score(a)||(counts.get(a.id)||0)-(counts.get(b.id)||0);
+    const pick=(role,allowed=()=>true)=>byRole(role).filter(allowed).sort(rank)[0];
     const morning=moment==='Matin';
     const face=morning&&makeup!=='none'?(byRole('foundation').find(item=>item.id===foundation)||pick('foundation')):null;
     const fail=base=>face&&history.find(row=>{
@@ -563,7 +566,7 @@
         (!/bobbi brown/.test(traits(item))||feedback==='Bonne tenue'||!/lancome|estee lauder/.test(traits(face)));
     });
     const nightMask=!morning&&limit>=8&&!goals.includes('dry')?pick('mask'):null;
-    const moisturizer=nightMask&&(!pick('cream')||(counts.get(nightMask.id)||0)<=(counts.get(pick('cream').id)||0))?nightMask:pick('cream');
+    const moisturizer=[pick('cream'),morning?null:pick('nightFinish'),nightMask].filter(Boolean).sort(rank)[0];
     const intensive=moisturizer&&/retinol|kojic|peel.off/.test(traits(moisturizer));
     const active=item=>/kojic|resurfacing|vitamin c|retinol|acide exfoliant/.test(traits(item));
     const mild=item=>!(intensive||goals.includes('dry')||selected.some(step=>active(data.products.find(product=>product.id===step.productId))))||!active(item);
@@ -573,7 +576,7 @@
       if(!product||selected.some(item=>item.productId===product.id)||selected.reduce((total,item)=>total+item.minutes,0)+minutes>limit) return;
       selected.push({role,productId:product.id,product:product.name,action:roles.find(item=>item[0]===role)[1]+(role==='mask'?' · respecter le temps de pose indiqué sur le produit':''),minutes});
     }
-    add(moisturizer,moisturizer&&productRole(moisturizer)==='mask'?'mask':'cream');
+    if(moisturizer) add(moisturizer,productRole(moisturizer));
     if(face) add(face,'foundation');
     if(morning&&makeup!=='none'&&(makeup==='full'||goals.includes('eyes'))) add(pick('concealer'),'concealer');
     if(limit>5||goals.includes('eyes')) add(pick('eye',mild),'eye');
