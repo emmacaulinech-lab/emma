@@ -290,9 +290,19 @@
         if(request!==sequence||!node.isConnected||input.value!==previous) return;
         if(!node.elements.name.value&&result.name) node.elements.name.value=result.name.slice(0,node.elements.name.maxLength>0?node.elements.name.maxLength:160);
         if(node.elements.amount&&!node.elements.amount.value&&result.price) node.elements.amount.value=result.price;
-        if(node.elements.use&&!node.elements.use.value&&result.description) node.elements.use.value=result.description.slice(0,300);
+        if(node.elements.use&&(!node.elements.use.value||/^(Achetez|Acheter|Shop|Buy)\b/i.test(node.elements.use.value))&&result.description) node.elements.use.value=result.description.slice(0,300);
+        if(node.elements.ingredients&&!node.elements.ingredients.value&&result.ingredients) node.elements.ingredients.value=result.ingredients;
         showImage(result.image);
-        message.textContent='Vérifie la référence et les informations récupérées avant d’enregistrer.';
+        const missing=[!result.image?'la photo':'',node.elements.ingredients&&!node.elements.ingredients.value?'la liste INCI':''].filter(Boolean);
+        message.textContent=missing.length?'Import partiel. À compléter : '+missing.join(' et ')+'.':'Vérifie la référence et les informations récupérées avant d’enregistrer.';
+        if(result.brandSource){
+          const source=document.createElement('a');
+          source.href=result.brandSource;
+          source.target='_blank';
+          source.rel='noopener';
+          source.textContent='Fiche officielle de la marque ↗';
+          message.append(' ',source);
+        }
       }catch(error){
         if(request===sequence&&node.isConnected) message.textContent=error.message+' Tu peux compléter la fiche à la main.';
       }finally{if(request===sequence) trigger.disabled=false;}
