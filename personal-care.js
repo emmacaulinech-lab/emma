@@ -12,7 +12,7 @@
     ['generale','Épargne générale',20],['imprevus','Imprévus perso',12],['plaisir','Plaisir du mois',12]];
   const names=Object.fromEntries([...envelopes.map(([id,name])=>[id,name]),['reserve','Épargne plaisir'],['veto','Épargne Skyla & Madara']]);
   const defaults=()=>({fixed:fixedDefaults,weights:Object.fromEntries(envelopes.map(([id,,weight])=>[id,weight])),
-    entries:[],products:[],wishes:[],routines:[],careLog:[],closed:{},paidFixed:{}});
+    entries:[],products:[],wishes:[],visionMoments:[],routines:[],careLog:[],closed:{},paidFixed:{}});
   const iso=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
   const money=value=>new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format(value/100);
   const cents=value=>Math.round(Number(value)*100);
@@ -113,7 +113,11 @@
         if(account!==userRef) throw Error('Session modifiée.');
         const draft={...defaults(),...previous.data()};
         update(draft);
-        if(photo?.data) transaction.set(account.collection('modules').doc('personalCarePhoto-'+photo.id),{data:photo.data});
+        if(photo?.id){
+          const photoRef=account.collection('modules').doc('personalCarePhoto-'+photo.id);
+          if(photo.data) transaction.set(photoRef,{data:photo.data});
+          else if(photo.remove) transaction.delete(photoRef);
+        }
         transaction.set(ref,draft);
         return draft;
       });
@@ -260,7 +264,8 @@
         const imageUrl=image?'':url(values.get('imageUrl'));
         await save(data=>{
           if(data.closed[period]) throw Error('Ce mois est déjà clôturé.');
-          if(wish&&!data.wishes.some(item=>item.id===wish.id)) throw Error('Cette envie a déjà été traitée.');
+          const latestWish=wish&&data.wishes.find(item=>item.id===wish.id);
+          if(wish&&!latestWish) throw Error('Cette envie a déjà été traitée.');
           const key=values.get('key');
           const funds=budget(data,period);
           let parts=income?[]:[{key,amount}];
@@ -277,7 +282,7 @@
               parts=[{key:'plaisir',amount:base},{key:'reserve',amount:amount-base}];
             }
           }
-          data.entries.push({id:identifier,date,name,amount,kind,parts,photo,imageUrl,link:url(values.get('link')),show:pleasure});
+          data.entries.push({id:identifier,date,name,amount,kind,parts,photo,imageUrl,link:url(values.get('link')),show:pleasure,scenePhoto:latestWish?.scenePhoto||''});
           if(wish) data.wishes=data.wishes.filter(item=>item.id!==wish.id);
           const restocked=wish?.productId&&data.products.find(item=>item.id===wish.productId);
           if(restocked) restocked.empty=false;
@@ -397,7 +402,10 @@
   }
 
   const boardStickers=new Map();
-  const boardModule=()=>import('./modules/vision-board.mjs?v=3');
+  let boardRotation=0;
+  const boardModule=()=>import('./modules/vision-board.mjs?v=4');
+  const storedBoardPhoto=async (account,photoId)=>(await account.collection('modules').doc('personalCarePhoto-'+photoId).get()).data()?.data;
+  const findBoardCard=(data,key)=>data.wishes.find(item=>item.id===key)||data.entries.find(item=>item.id===key&&item.kind==='pleasure');
   const hasBoardPhoto=card=>card.photo||url(card.imageUrl);
   const boardWishes=()=>state.wishes.slice().sort((a,b)=>Number(b.priority)-Number(a.priority)||a.amount-b.amount);
   const boardCards=()=>board==='wishes'
@@ -409,7 +417,7 @@
       if(boardStickers.size>=64) boardStickers.delete(boardStickers.keys().next().value);
       const request=(async()=>{
         const image=card.photo
-          ?(await account.collection('modules').doc('personalCarePhoto-'+card.photo).get()).data()?.data
+          ?await storedBoardPhoto(account,card.photo)
           :url(card.imageUrl);
         if(!image) throw Error('Ajoute une photo à cette envie.');
         const photoServers=location.hostname.endsWith('emmacaulinech.netlify.app')?[location.origin]:[
@@ -431,44 +439,118 @@
   }
 
   async function prepareBoard(node, cards){
-    const account=owner;
+    const account=owner, rotation=boardRotation;
     const engine=await boardModule();
-    if(!node.isConnected||account!==userRef) return [];
-    const stickers=cards.filter(hasBoardPhoto);
+    if(!node.isConnected||account!==userRef) return null;
     const art=node.querySelector('.care-collage');
     const caption=node.querySelector('[data-collage-status]');
-    const results=[];
-    const paint=entries=>{
+    const montage={staged:[],stickers:[],moment:null,rotation};
+    const paint=()=>{
       const width=art.clientWidth, height=art.clientHeight;
       if(!width||!height) return;
-      const {scenes,stickers}=engine.composition(entries,width,height);
-      const focused=document.activeElement?.closest('.care-sticker')?.dataset.action;
-      art.innerHTML=scenes.map(({x,y,w,h,name})=>
-        `<img class="care-collage-scene" src="${engine.sceneSource(name)}" alt="" style="left:${x}%;top:${y}%;width:${w}%;height:${h}%">`).join('')+
-        stickers.map(({card:entry,x,y,size,angle})=>
+      const {scenes,stickers}=engine.composition(montage,width,height);
+      const focused=document.activeElement?.dataset.action;
+      const artStyle=({x,y,w,h,clip})=>`left:${x}%;top:${y}%;width:${w}%;height:${h}%;clip-path:polygon(${clip.map(([a,b])=>`${a}% ${b}%`).join(',')})`;
+      art.innerHTML=scenes.map(scene=>{
+        const {card,moment}=scene;
+        if(!card&&!moment) return `<img class="care-collage-scene" data-scene alt="" style="${artStyle(scene)}">`;
+        const action=card?'board-card:'+card.id:'vision-moment:'+moment.id;
+        return `<button type="button" class="care-collage-frame" data-action="${escape(action)}" aria-label="${escape((card||moment).name)}" style="${artStyle(scene)}"><img data-scene alt=""></button>`;
+      }).join('')+stickers.map(({entry,x,y,size,angle})=>
         `<button type="button" class="care-sticker" data-action="board-card:${escape(entry.card.id)}" aria-label="${escape(entry.card.name)}" style="left:${x}%;top:${y}%;--size:${size}px;--angle:${angle}deg"><img alt=""></button>`).join('');
-      art.querySelectorAll('.care-sticker').forEach((sticker,index)=>{
-        sticker.firstElementChild.src=entries[index].source;
-        if(sticker.dataset.action===focused) sticker.focus({preventScroll:true});
-      });
+      art.querySelectorAll('[data-scene]').forEach((image,index)=>{image.src=scenes[index].source;});
+      art.querySelectorAll('.care-sticker').forEach((sticker,index)=>{sticker.firstElementChild.src=stickers[index].entry.source;});
+      if(focused) [...art.querySelectorAll('[data-action]')].find(item=>item.dataset.action===focused)?.focus({preventScroll:true});
     };
-    art.paintCollage=()=>paint(results);
-    if(!art.hasChildNodes()) art.paintCollage();
+    art.paintCollage=paint;
+    if(!art.hasChildNodes()) paint();
     observeCollage(art);
-    for(let offset=0;offset<stickers.length;offset+=6){
-      if(!node.isConnected||account!==userRef) return [];
-      const batch=await Promise.all(stickers.slice(offset,offset+6).map(async card=>{
-        try{return {card,source:await boardSticker(card,engine,account)};}
-        catch{return null;}
-      }));
-      results.push(...batch.filter(Boolean));
+    const used=new Set();
+    const staged=[], packshots=[];
+    for(const card of cards){
+      const builtIn=engine.stagedSource(card);
+      if(card.scenePhoto||builtIn&&!used.has(builtIn)){
+        staged.push({card,builtIn});
+        if(builtIn&&!card.scenePhoto) used.add(builtIn);
+      }else if(hasBoardPhoto(card)) packshots.push(card);
     }
-    if(node.isConnected&&account===userRef){
-      paint(results);
-      const missing=cards.length-results.length;
-      caption.textContent=missing?`${missing} ${missing===1?'photo à compléter':'photos à compléter'} dans Options`:'';
+    const selectedScenes=engine.rotatingSelection(staged,6,rotation);
+    const selectedPackshots=engine.rotatingSelection(packshots,2,rotation);
+    const moment=engine.rotatingSelection(state.visionMoments.slice().reverse(),1,rotation)[0];
+    const visible=async (items,resolve)=>(await Promise.all(items.map(item=>resolve(item).catch(()=>null)))).filter(Boolean);
+    const [scenes,accents,moments]=await Promise.all([
+      visible(selectedScenes,async ({card,builtIn})=>{
+        const source=card.scenePhoto?await storedBoardPhoto(account,card.scenePhoto):builtIn;
+        return source?{card,source}:null;
+      }),
+      visible(selectedPackshots,async card=>({card,source:await boardSticker(card,engine,account)})),
+      visible(moment?[moment]:[],async item=>{
+        const original=await storedBoardPhoto(account,item.photo);
+        return original?{moment:item,source:await engine.harmonizePhoto(original,item.intensity)}:null;
+      })
+    ]);
+    if(!node.isConnected||account!==userRef) return null;
+    Object.assign(montage,{staged:scenes,stickers:accents,moment:moments[0]});
+    paint();
+    const missing=selectedScenes.length+selectedPackshots.length+Number(!!moment)-
+      montage.staged.length-montage.stickers.length-Number(!!montage.moment);
+    caption.textContent=missing?`${missing} ${missing===1?'photo à compléter':'photos à compléter'} dans Options`:'';
+    return montage;
+  }
+
+  function visionPhotoForm({card,moment}={}){
+    const photoId=card?.scenePhoto||moment?.photo||id();
+    const momentId=card?'':moment?.id||id();
+    const original=card?.scenePhoto||moment?.photo;
+    const node=form(card?'Photo mise en scène':'Photo de mon moment',
+      (card?`<p>${escape(card.name)}</p>`:field('Nom du moment','name','text',moment?.name||'','maxlength="100" placeholder="Mon moment"'))+
+      photoField+(card?'':'<label>Chaleur des couleurs<input name="intensity" type="range" min="0" max="100" value="'+(moment?Math.round(moment.intensity*100):65)+'"></label>')+
+      '<img class="care-vision-preview" alt="Aperçu de la photo" hidden>',async values=>{
+        const file=values.get('photo');
+        const image=file?.size?await miniPhoto(file):'';
+        if(!image&&!original) throw Error('Choisis une photo.');
+        const intensity=Number(values.get('intensity'))/100;
+        boardRotation=0;
+        await save(data=>{
+          if(card){
+            const item=findBoardCard(data,card.id);
+            if(!item) throw Error('Ce produit n’est plus disponible.');
+            item.scenePhoto=photoId;
+          }else{
+            const item={id:momentId,photo:photoId,name:String(values.get('name')).trim().slice(0,100)||'Mon moment',intensity};
+            data.visionMoments=moment?data.visionMoments.map(entry=>entry.id===moment.id?item:entry):[...data.visionMoments,item];
+          }
+        },{id:photoId,data:image});
+      });
+    const preview=node.querySelector('.care-vision-preview');
+    const photo=node.elements.photo, slider=node.elements.intensity;
+    photo.required=!original;
+    const account=owner;
+    const originalSource=original?storedBoardPhoto(account,original).catch(()=>null):Promise.resolve(null);
+    let source=originalSource, version=0, previewTimer;
+    async function refreshPreview(){
+      const request=++version;
+      try{
+        const image=await source;
+        const output=image&&slider?await (await boardModule()).harmonizePhoto(image,Number(slider.value)/100):image;
+        if(request!==version||!node.isConnected||owner!==account) return;
+        preview.hidden=!output;
+        if(output) preview.src=output;
+      }catch(error){if(request===version&&node.isConnected) status.textContent=error.message;}
     }
-    return results;
+    photo.onchange=()=>{
+      source=photo.files.length?miniPhoto(photo.files[0]):originalSource;
+      refreshPreview();
+    };
+    slider?.addEventListener('input',()=>{
+      clearTimeout(previewTimer);
+      previewTimer=setTimeout(refreshPreview,90);
+    });
+    refreshPreview();
+    if(original){
+      const key=escape(card?.id||moment.id);
+      node.querySelector('footer').insertAdjacentHTML('afterbegin',button((card?'remove-vision-scene:':'remove-vision-moment:')+key,'Retirer du collage'));
+    }
   }
 
   function renderBoard(){
@@ -478,21 +560,25 @@
     main.innerHTML=`<div class="care-vision">
       <div class="care-vision-bar">
         <div class="care-toolbar">${button('show-wishes','Mes envies',board==='wishes')}${button('show-purchases','Mes plaisirs',board!=='wishes')}</div>
+        <div class="care-toolbar">
+          ${cards.length>2||state.visionMoments.length>1?button('vision-rotate','Autre sélection'):''}
         <details class="care-vision-options"><summary>Options</summary>
           <div class="care-vision-menu">
             <div><strong class="care-budget-number">${money(funds.available)}</strong>
               <p>${money(Math.max(0,funds.amounts.plaisir))} du mois + ${money(Math.max(0,funds.reserve))} d’épargne</p></div>
             ${suggestion?`<p class="care-suggestion">${escape(suggestion.name)} rentre dans ton budget. Il te resterait ${money(funds.available-suggestion.amount)}.</p>`:''}
-            <div class="care-toolbar">${button('wish','+ Ajouter une envie',true)}${button('pleasure','Je me suis fait plaisir')}</div>
+            <div class="care-toolbar">${button('wish','+ Ajouter une envie',true)}${button('pleasure','Je me suis fait plaisir')}${button('vision-moment','+ Ajouter un moment')}</div>
             <div class="care-toolbar care-collage-actions">
               <button type="button" data-cutout>Détourer les photos</button>
               <label>Fond d’écran <select aria-label="Format du fond d’écran"><option>iPhone</option><option>iPad</option><option>MacBook</option></select></label>
               <button type="button" data-wallpaper>Télécharger</button>
             </div>
             ${cards.length?`<details class="care-board-list"><summary>${board==='wishes'?'Liste de mes envies':'Liste de mes plaisirs'} · ${cards.length}</summary><ul>${cards.map(card=>
-              `<li>${button('board-card:'+card.id,card.name)}${card.amount? `<span>${money(card.amount)}</span>`:''}</li>`).join('')}</ul></details>`:''}
+              `<li>${button('board-card:'+escape(card.id),escape(card.name))}${card.amount? `<span>${money(card.amount)}</span>`:''}</li>`).join('')}</ul></details>`:''}
+            ${state.visionMoments.length?`<details class="care-board-list"><summary>Mes moments · ${state.visionMoments.length}</summary><ul>${state.visionMoments.map(moment=>`<li>${button('vision-moment:'+escape(moment.id),escape(moment.name))}</li>`).join('')}</ul></details>`:''}
           </div>
         </details>
+        </div>
       </div>
       <p data-collage-status role="status"></p><div class="care-collage" aria-label="Vision board"></div>
     </div>`;
@@ -510,9 +596,10 @@
     const prepare=()=>{
       cut.disabled=true;
       caption.textContent=cards.some(hasBoardPhoto)?'Préparation du collage…':'';
-      prepared=prepareBoard(node,cards).catch(error=>{
+      const ordered=board==='wishes'?state.wishes.slice().reverse():cards;
+      prepared=prepareBoard(node,ordered).catch(error=>{
         caption.textContent=error.message;
-        return [];
+        return null;
       }).finally(()=>{cut.disabled=false;});
     };
     cut.onclick=prepare;
@@ -521,9 +608,9 @@
       download.textContent='Création…';
       try{
         const device=node.querySelector('select').value;
-        const images=await prepared;
-        if(!node.isConnected||owner!==userRef) return;
-        const blob=await (await boardModule()).wallpaper(device,images);
+        const montage=await prepared;
+        if(!montage||!node.isConnected||owner!==userRef) return;
+        const blob=await (await boardModule()).wallpaper(device,montage);
         if(!node.isConnected||owner!==userRef) return;
         const href=URL.createObjectURL(blob);
         const link=document.createElement('a');
@@ -550,7 +637,7 @@
       ${wish&&card.amount>funds.available?`<p>Il te manque ${money(card.amount-funds.available)}</p>`:''}
       <div class="care-toolbar">${card.link?`<a href="${escape(url(card.link))}" target="_blank" rel="noopener">Voir le produit ↗</a>`:''}
       ${wish?button('buy:'+card.id,'J’ai acheté',true)+button('priority:'+card.id,card.priority?'♥ Prioritaire':'♡ Priorité')+button('wish-reminder:'+card.id,'Rappel Apple'):''}</div>
-      <details><summary>Options</summary>${button('wish-photo:'+card.id,hasBoardPhoto(card)?'Modifier la photo':'Ajouter une photo')}
+      <details><summary>Options</summary>${button('wish-photo:'+card.id,hasBoardPhoto(card)?'Modifier la photo':'Ajouter une photo')}${button('vision-scene:'+card.id,card.scenePhoto?'Modifier la mise en scène':'Ajouter une photo mise en scène')}
       ${card.photo||card.imageUrl?button('remove-photo:'+card.id,'Retirer la photo'):''}${button('remove-card:'+card.id,'Retirer du mur')}</details></div></div>`;
     hydratePhotos();
     main.querySelector('h3')?.focus();
@@ -614,6 +701,7 @@
     const node=form('Ajouter une envie',field('Nom','name','text',product?.name||'','required maxlength="160"')+field('Prix (€)','amount','number','',(product?'':'required ')+'min=".01" step=".01"')+photoField+productLinkField('Lien d’achat',product?.link)+'<label class="care-check"><input type="checkbox" name="priority"> Envie prioritaire</label>',async values=>{
       const identifier=id(), image=await miniPhoto(values.get('photo'),true);
       const name=values.get('name').trim(), amount=cents(values.get('amount'));
+      boardRotation=0;
       if(!name||amount<0||(!product&&!amount)||!Number.isSafeInteger(amount)) throw Error('Vérifie le nom et le prix.');
       await save(data=>{
         const link=url(values.get('link'));
@@ -944,6 +1032,35 @@
     const action=event.target.closest('[data-action]')?.dataset.action;
     if(!action||!state||busy) return;
     const [name,key]=action.split(':');
+    if(name==='vision-rotate'){
+      boardRotation++;
+      renderBoard();
+      main.querySelector('[data-action="vision-rotate"]')?.focus();
+      return;
+    }
+    if(name==='vision-moment'){
+      const moment=state.visionMoments.find(item=>item.id===key);
+      if(moment||!key) visionPhotoForm({moment});
+      return;
+    }
+    if(name==='vision-scene'){
+      const card=findBoardCard(state,key);
+      if(card) visionPhotoForm({card});
+      return;
+    }
+    if(name==='remove-vision-moment'){
+      const moment=state.visionMoments.find(item=>item.id===key);
+      if(moment) save(data=>{data.visionMoments=data.visionMoments.filter(item=>item.id!==key);},{id:moment.photo,remove:true});
+      return;
+    }
+    if(name==='remove-vision-scene'){
+      const card=findBoardCard(state,key);
+      if(card?.scenePhoto) save(data=>{
+        const item=findBoardCard(data,key);
+        if(item?.scenePhoto===card.scenePhoto) delete item.scenePhoto;
+      },{id:card.scenePhoto,remove:true});
+      return;
+    }
     if(name==='board-card'){
       const cards=board==='wishes'?state.wishes:state.entries;
       const card=cards.find(item=>item.id===key);
@@ -968,7 +1085,7 @@
     const actions={back:render,income:()=>expenseForm('income'),expense:()=>expenseForm('expense'),pleasure:()=>expenseForm('pleasure'),
       scan:scanReceipt,settle:monthSettlement,fixed:fixedForm,weights:weightsForm,wish:wishForm,product:()=>productForm(),
       'log-care':logCareForm,group:()=>scanProducts(),import:()=>scanProducts(true),routine:()=>routineForm(key),express:()=>routineForm(key,true),
-      'show-wishes':()=>{board='wishes';render();},'show-purchases':()=>{board='purchases';render();}};
+      'show-wishes':()=>{board='wishes';boardRotation=0;render();},'show-purchases':()=>{board='purchases';boardRotation=0;render();}};
     if(actions[name]){actions[name]();return;}
     if(name==='edit-product') return productForm(state.products.find(item=>item.id===key));
     const wish=state.wishes.find(item=>item.id===key);

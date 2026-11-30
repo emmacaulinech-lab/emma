@@ -1,45 +1,80 @@
-const SCENES = [
-  ['lagon', 0, 0, 54, 24], ['perles', 54, 0, 46, 16], ['cabriolet', 54, 16, 46, 22],
-  ['satin', 0, 24, 32, 20], ['piscine', 32, 24, 22, 20], ['sorbet', 54, 38, 46, 17],
-  ['terrasse', 0, 44, 42, 25], ['parasols', 42, 44, 12, 25], ['plage', 54, 55, 46, 25],
-  ['rose', 0, 69, 32, 31], ['yacht', 32, 69, 22, 31], ['hublot', 54, 80, 46, 20]
+const STAGED_PRODUCTS = [
+  ['dior-rosy-glow', /\b169490\b|dior.*rosy[ -]glow/],
+  ['soleil-blanc', /\b139680\b|tom ford.*soleil blanc|soleil blanc/],
+  ['rhode-blush', /rhode.*pocket blush|pocket blush/],
+  ['ysl-blush', /\b164986\b|make me blush.*(?:poudre|powder)/],
+  ['dior-skin-glow', /\b174106\b|dior.*forever (?:skin )?glow|forever skin glow/],
+  ['dior-blush-liquide', /\b171188\b|forever blush soft filter/]
 ];
-const TILTS = [-7, 5, -4, 8, -6, 3, 6, -3];
-const JITTER = [-.09, .08, -.04, .10, -.07, .04, 0];
+const BACKDROPS = ['lagon', 'parasols', 'terrasse', 'perles', 'yacht', 'piscine', 'satin', 'plage'];
+const CROSSINGS = [[63, 54], [52, 45], [53, 56], [39, 43]];
+const EDGES = [[0, 0], [30, 23], [50, 48], [79, 72], [100, 100]];
 
 export const wallSizes = {iPhone: [1290, 2796], iPad: [2048, 2732], MacBook: [2880, 1800]};
-export const sceneSource = name => `assets/vision-board/${name}.jpg`;
+const sceneSource = name => `assets/vision-board/${name}.jpg`;
 
-export function composition(cards, width, height, clock = false) {
+export function stagedSource(card) {
+  const match = STAGED_PRODUCTS.find(([, pattern]) => pattern.test(`${card.name} ${card.link || ''}`.toLowerCase()));
+  return match ? sceneSource(match[0]) : '';
+}
+
+export function rotatingSelection(items, limit, rotation) {
+  if (items.length <= limit) return items;
+  const start = rotation * limit % items.length;
+  return Array.from({length: limit}, (_, index) => items[(start + index) % items.length]);
+}
+
+export function composition(board, width, height) {
   const landscape = width > height;
-  const scenes = SCENES.map(([name, x, y, w, h]) => landscape
-    ? {name, x: y, y: x, w: h, h: w}
-    : {name, x, y, w, h});
-
-  const count = cards.length;
-  if (!count) return {scenes, stickers: []};
-  const top = clock ? .15 : 0;
-  const fieldHeight = height * (1 - top);
-  const rows = Math.max(1, Math.min(count, Math.round(Math.sqrt(count * fieldHeight / width))));
-  const rowHeight = fieldHeight / rows;
-  const stickers = [];
-  for (let row = 0; row < rows; row++) {
-    const first = Math.round(row * count / rows);
-    const last = Math.round((row + 1) * count / rows);
-    const cellWidth = width / (last - first);
-    for (let index = first; index < last; index++) {
-      const jitter = JITTER[(index + row * 2) % JITTER.length];
-      const x = (index - first + .5 + jitter) * cellWidth / width;
-      const y = top + (row + .5 + JITTER[(index * 3 + 2) % JITTER.length]) * rowHeight / height;
-      const angle = TILTS[index % TILTS.length];
-      const size = Math.min(cellWidth, rowHeight) * (1.02 + jitter * .55);
-      const radians = Math.abs(angle) * Math.PI / 180;
-      const margin = Math.min(x * width, (1 - x) * width, y * height, (1 - y) * height);
-      const safeSize = margin * 1.89 / (Math.cos(radians) + Math.sin(radians));
-      stickers.push({card: cards[index], x: x * 100, y: y * 100, size: Math.min(size, safeSize), angle});
-    }
+  const {staged, stickers, moment, rotation} = board;
+  const entries = [staged[0], null, staged[1], staged[2], staged[3], staged[4], moment, staged[5]];
+  const scenes = [];
+  for (let row = 0; row < CROSSINGS.length; row++) {
+    const [upperSplit, lowerSplit] = CROSSINGS[row];
+    const [upperLeft, upperRight] = EDGES[row];
+    const [lowerLeft, lowerRight] = EDGES[row + 1];
+    const upperMid = upperLeft + (upperRight - upperLeft) * upperSplit / 100;
+    const lowerMid = lowerLeft + (lowerRight - lowerLeft) * lowerSplit / 100;
+    const polygons = [
+      [[0, upperLeft], [upperSplit, upperMid], [lowerSplit, lowerMid], [0, lowerLeft]],
+      [[upperSplit, upperMid], [100, upperRight], [100, lowerRight], [lowerSplit, lowerMid]]
+    ];
+    polygons.forEach((polygon, column) => {
+      const index = row * 2 + column;
+      const points = landscape ? polygon.map(([x, y]) => [y, 100 - x]) : polygon;
+      const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
+      const x = Math.min(...xs), y = Math.min(...ys);
+      const w = Math.max(...xs) - x, h = Math.max(...ys) - y;
+      const role = entries[index];
+      const source = role?.source || sceneSource(BACKDROPS[(index + rotation) % BACKDROPS.length]);
+      const clip = points.map(([left, top]) => [(left - x) * 100 / w, (top - y) * 100 / h]);
+      scenes.push({x, y, w, h, points, clip, source, card: role?.card, moment: role?.moment});
+    });
   }
-  return {scenes, stickers};
+  const accents = [[59, 29, -17], [29, 75, 12]];
+  return {scenes, stickers: stickers.map((entry, index) => {
+    const [x, y, angle] = accents[index];
+    return {entry, x: landscape ? y : x, y: landscape ? 100 - x : y, angle, size: Math.min(width, height) * .17};
+  })};
+}
+
+export async function harmonizePhoto(source, intensity) {
+  const strength = Math.min(1, Math.max(0, Number(intensity) || 0));
+  if (!strength) return source;
+  const image = await loadImage(source);
+  const canvas = makeCanvas(image.width, image.height);
+  const context = canvas.getContext('2d');
+  context.drawImage(image, 0, 0);
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+  for (let index = 0; index < pixels.data.length; index += 4) {
+    const light = (pixels.data[index] + pixels.data[index + 1] + pixels.data[index + 2]) / 765;
+    const warmth = (.48 + .52 * Math.sin(Math.PI * light)) * strength;
+    pixels.data[index] += 19 * warmth + (128 - pixels.data[index]) * .055 * strength;
+    pixels.data[index + 1] += 7 * warmth + (128 - pixels.data[index + 1]) * .055 * strength;
+    pixels.data[index + 2] -= 8 * warmth - (128 - pixels.data[index + 2]) * .065 * strength;
+  }
+  context.putImageData(pixels, 0, 0);
+  return canvas.toDataURL('image/jpeg', .88);
 }
 
 export function loadImage(source, cors = false) {
@@ -150,19 +185,27 @@ function cover(context, image, x, y, width, height) {
   context.drawImage(image, (image.width - sw) / 2, (image.height - sh) / 2, sw, sh, x, y, width, height);
 }
 
-export async function wallpaper(device, photos) {
+export async function wallpaper(device, board) {
   const [width, height] = wallSizes[device];
   const canvas = makeCanvas(width, height);
   const context = canvas.getContext('2d');
-  const figures = await Promise.all(photos.map(async ({card, source}) => ({card, image: await loadImage(source)})));
-  const layout = composition(figures, width, height, device === 'iPhone');
-  const scenes = await Promise.all(layout.scenes.map(scene => loadImage(sceneSource(scene.name))));
-  layout.scenes.forEach(({x, y, w, h}, index) => {
+  const layout = composition(board, width, height);
+  const scenes = await Promise.all(layout.scenes.map(scene => loadImage(scene.source)));
+  layout.scenes.forEach(({x, y, w, h, points}, index) => {
+    context.save();
+    context.beginPath();
+    points.forEach(([left, top], point) => {
+      if (point) context.lineTo(left * width / 100, top * height / 100);
+      else context.moveTo(left * width / 100, top * height / 100);
+    });
+    context.closePath();
+    context.clip();
     cover(context, scenes[index], x * width / 100, y * height / 100, w * width / 100, h * height / 100);
+    context.restore();
   });
-  context.fillStyle = '#fbe5c318';
-  context.fillRect(0, 0, width, height);
-  for (const {card: {image}, x, y, size, angle} of layout.stickers) {
+  const accents = await Promise.all(layout.stickers.map(sticker => loadImage(sticker.entry.source)));
+  layout.stickers.forEach(({x, y, size, angle}, index) => {
+    const image = accents[index];
     const scale = size / Math.max(image.width, image.height);
     const w = image.width * scale, h = image.height * scale;
     context.save();
@@ -173,6 +216,6 @@ export async function wallpaper(device, photos) {
     context.shadowOffsetY = size * .035;
     context.drawImage(image, -w / 2, -h / 2, w, h);
     context.restore();
-  }
+  });
   return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('Le fond d’écran n’a pas pu être créé.')), 'image/jpeg', .94));
 }
