@@ -138,6 +138,23 @@
     });
   }
 
+  function parseVision(text){
+    const source=text.trim().replace(/^\uFEFF/,'');
+    const candidates=[source,...Array.from(source.matchAll(/\x60{3}(?:json)?\s*([\s\S]*?)\x60{3}/gi),match=>match[1])];
+    for(const opening of ['[','{']){
+      const start=source.indexOf(opening);
+      const end=source.lastIndexOf(opening==='['?']':'}');
+      if(start>=0&&end>start) candidates.push(source.slice(start,end+1));
+    }
+    for(const candidate of candidates){
+      try{
+        const value=JSON.parse(candidate);
+        if(value&&typeof value==='object') return value;
+      }catch{}
+    }
+    throw Error('L’IA a répondu dans un format illisible. Réessaie avec une photo où les références sont bien visibles.');
+  }
+
   async function vision(data,prompt){
     const key=localStorage.getItem('anthropic_key');
     if(!key) throw Error('La clé IA est nécessaire pour analyser une image.');
@@ -150,7 +167,8 @@
     });
     const result=await response.json();
     if(!response.ok) throw Error(result.error?.message||'Analyse indisponible.');
-    return JSON.parse(result.content.map(part=>part.text||'').join('').replace(/^\s*```(?:json)?|\`\`\`\s*$/g,''));
+    if(result.stop_reason==='max_tokens') throw Error('La réponse est trop longue. Essaie avec moins de produits sur la photo.');
+    return parseVision((result.content||[]).filter(part=>part.type==='text').map(part=>part.text||'').join('\n'));
   }
 
   const button=(action,label,primary=false)=>`<button type="button" class="${primary?'care-primary':''}" data-action="${action}">${label}</button>`;
@@ -397,19 +415,20 @@
     }));
   }
 
-  function reviewProducts(records){
+  function reviewProducts(records,image=''){
+    const photo=image?id():'';
     if(!records.length) throw Error('Aucun produit lisible.');
-    const node=form('Confirmer les produits',records.map((item,index)=>`<div class="care-card"><label class="care-check">
+    const node=form('Confirmer les produits',(image?'<p>La photo d’origine sera liée aux produits que tu confirmes.</p><img alt="Photo analysée" style="max-width:220px;border-radius:10px" src="'+image+'">':'')+records.map((item,index)=>`<div class="care-card"><label class="care-check">
       <input type="checkbox" name="chosen" value="${index}" checked> Ajouter ce produit</label>
       ${field('Référence','name-'+index,'text',item.name,'maxlength="160"')}
       <label>Ingrédients visibles<textarea name="ingredients-${index}" maxlength="3500">${escape(item.ingredients)}</textarea></label></div>`).join(''),values=>save(data=>{
         for(const index of values.getAll('chosen')){
           const name=values.get('name-'+index).trim();
           if(name&&!data.products.some(product=>product.name.toLowerCase()===name.toLowerCase())){
-            data.products.push({...records[index],name,ingredients:values.get('ingredients-'+index).trim()});
+            data.products.push({...records[index],name,photo,ingredients:values.get('ingredients-'+index).trim()});
           }
         }
-      }));
+      },{id:photo,data:image}));
     return node;
   }
 
@@ -420,9 +439,10 @@
         if(!file.size) throw Error('Sélectionne un fichier.');
         status.textContent='Analyse en cours…';
         try{
-          const records=importing?JSON.parse(await file.text()):await vision(await miniPhoto(file),
+          const image=importing?'':await miniPhoto(file);
+          const records=importing?JSON.parse(await file.text()):await vision(image,
             'Identifie uniquement les références cosmétiques lisibles. Renvoie un tableau de {name,category,use,ingredients,link}. Pour ingredients, transcris seulement une liste INCI visible. N’invente ni ingrédients ni URL. Indique dans name lorsqu’une référence est incertaine.');
-          reviewProducts(normalizeProducts(records));
+          reviewProducts(normalizeProducts(Array.isArray(records)?records:records.products),image);
         }finally{status.textContent='';}
       });
   }
