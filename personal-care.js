@@ -637,7 +637,7 @@
       ${wish&&card.amount>funds.available?`<p>Il te manque ${money(card.amount-funds.available)}</p>`:''}
       <div class="care-toolbar">${card.link?`<a href="${escape(url(card.link))}" target="_blank" rel="noopener">Voir le produit ↗</a>`:''}
       ${wish?button('buy:'+card.id,'J’ai acheté',true)+button('priority:'+card.id,card.priority?'♥ Prioritaire':'♡ Priorité')+button('wish-reminder:'+card.id,'Rappel Apple'):''}</div>
-      <details><summary>Options</summary>${button('wish-photo:'+card.id,hasBoardPhoto(card)?'Modifier la photo':'Ajouter une photo')}${button('vision-scene:'+card.id,card.scenePhoto?'Modifier la mise en scène':'Ajouter une photo mise en scène')}
+      <details><summary>Options</summary>${wish?button('wish-price:'+card.id,'Modifier le prix'):''}${button('wish-photo:'+card.id,hasBoardPhoto(card)?'Modifier la photo':'Ajouter une photo')}${button('vision-scene:'+card.id,card.scenePhoto?'Modifier la mise en scène':'Ajouter une photo mise en scène')}
       ${card.photo||card.imageUrl?button('remove-photo:'+card.id,'Retirer la photo'):''}${button('remove-card:'+card.id,'Retirer du mur')}</details></div></div>`;
     hydratePhotos();
     main.querySelector('h3')?.focus();
@@ -697,12 +697,24 @@
     node.elements.externalPhoto.oninput();
   }
 
+  function wishPriceForm(wish){
+    form('Modifier le prix',field('Prix (€) · facultatif','amount','number',wish.amount?wish.amount/100:'','min=".01" step=".01"'),values=>{
+      const amount=cents(values.get('amount'));
+      if(amount<0||!Number.isSafeInteger(amount)) throw Error('Vérifie le prix.');
+      return save(data=>{
+        const item=data.wishes.find(card=>card.id===wish.id);
+        if(!item) throw Error('Cette envie a été retirée.');
+        item.amount=amount;
+      });
+    });
+  }
+
   function wishForm(product){
-    const node=form('Ajouter une envie',field('Nom','name','text',product?.name||'','required maxlength="160"')+field('Prix (€)','amount','number','',(product?'':'required ')+'min=".01" step=".01"')+photoField+productLinkField('Lien d’achat',product?.link)+'<label class="care-check"><input type="checkbox" name="priority"> Envie prioritaire</label>',async values=>{
+    const node=form('Ajouter une envie',field('Nom','name','text',product?.name||'','required maxlength="160"')+field('Prix (€) · facultatif','amount','number','','min=".01" step=".01"')+photoField+productLinkField('Lien d’achat',product?.link)+'<label class="care-check"><input type="checkbox" name="priority"> Envie prioritaire</label>',async values=>{
       const identifier=id(), image=await miniPhoto(values.get('photo'),true);
       const name=values.get('name').trim(), amount=cents(values.get('amount'));
       boardRotation=0;
-      if(!name||amount<0||(!product&&!amount)||!Number.isSafeInteger(amount)) throw Error('Vérifie le nom et le prix.');
+      if(!name||amount<0||!Number.isSafeInteger(amount)) throw Error('Vérifie le nom et le prix.');
       await save(data=>{
         const link=url(values.get('link'));
         if(product&&data.wishes.some(item=>item.productId===product.id||normalize(item.name)===normalize(name)||(link&&item.link===link))) throw Error('Ce produit est déjà dans tes envies.');
@@ -1093,6 +1105,7 @@
       const card=wish||state.entries.find(item=>item.id===key&&item.kind==='pleasure');
       if(card) return wishPhotoForm(card);
     }
+    if(name==='wish-price'&&wish) return wishPriceForm(wish);
     if(name==='buy'&&wish) return expenseForm('pleasure',{},wish);
     if(name==='priority') return save(data=>{const item=data.wishes.find(row=>row.id===key);if(item)item.priority=!item.priority;});
     if(name==='remove-photo'||name==='remove-card') return save(data=>{
