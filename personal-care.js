@@ -202,19 +202,20 @@
 
   function expenseForm(kind,prefill={},wish){
     const pleasure=kind==='pleasure', income=kind==='income';
-    form(income?'Ajouter un versement':pleasure?'Je me suis fait plaisir':'Ajouter une dépense',
+    const node=form(income?'Ajouter un versement':pleasure?'Je me suis fait plaisir':'Ajouter une dépense',
       field('Date','date','date',prefill.date||(iso().startsWith(month)?iso():month+'-01'),'required')+
       field(income?'Libellé':'Achat','name','text',wish?.name||prefill.name||'', 'required maxlength="120"')+
       field('Montant (€)','amount','number',wish?wish.amount/100:(prefill.amount||''),'min=".01" step=".01" required')+
       (income?'':`<label>Enveloppe<select name="key">${options(pleasure?[['plaisir',names.plaisir],['reserve',names.reserve],['mix','Combiner les deux']]:[['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>`)+
       (!income&&!pleasure?`<details><summary>Répartir sur deux enveloppes</summary><label>Deuxième enveloppe<select name="second"><option value="">Aucune</option>${options([['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>${field('Montant sur la deuxième enveloppe (€)','secondAmount','number','','min=".01" step=".01"')}</details>`:'')+
-      (pleasure?photoField+field('Lien d’achat','link','url',wish?.link||'')+'<label class="care-check"><input name="product" type="checkbox"> Ajouter aussi à Mes produits</label>':''),
+      (pleasure?photoField+productLinkField('Lien d’achat',wish?.link||'')+'<label class="care-check"><input name="product" type="checkbox"> Ajouter aussi à Mes produits</label>':''),
       async values=>{
         const date=values.get('date'), period=date.slice(0,7), amount=cents(values.get('amount')), name=values.get('name').trim();
         if(!name||!Number.isSafeInteger(amount)||amount<=0) throw Error('Vérifie le libellé et le montant.');
         const identifier=id();
         const image=pleasure?await miniPhoto(values.get('photo')):'';
         const photo=image?identifier:wish?.photo||'';
+        const imageUrl=image?'':url(values.get('imageUrl'));
         await save(data=>{
           if(data.closed[period]) throw Error('Ce mois est déjà clôturé.');
           if(wish&&!data.wishes.some(item=>item.id===wish.id)) throw Error('Cette envie a déjà été traitée.');
@@ -234,11 +235,12 @@
               parts=[{key:'plaisir',amount:base},{key:'reserve',amount:amount-base}];
             }
           }
-          data.entries.push({id:identifier,date,name,amount,kind,parts,photo,link:url(values.get('link')),show:pleasure});
+          data.entries.push({id:identifier,date,name,amount,kind,parts,photo,imageUrl,link:url(values.get('link')),show:pleasure});
           if(wish) data.wishes=data.wishes.filter(item=>item.id!==wish.id);
-          if(pleasure&&values.has('product')) data.products.push({id:id(),name,photo,link:url(values.get('link')),category:'À préciser',ingredients:'',use:''});
+          if(pleasure&&values.has('product')) data.products.push({id:id(),name,photo,imageUrl,link:url(values.get('link')),category:'À préciser',ingredients:'',use:''});
         },{id:identifier,data:image});
       });
+    if(pleasure) bindProductLink(node,wish?.imageUrl);
     const select=main.querySelector('[name=key]');
     if(select&&(wish||prefill.key)) select.value=wish?'mix':prefill.key;
   }
@@ -252,6 +254,58 @@
       const pleasure=Math.floor(unused/2);
       data.closed[month]={dogs:Math.max(0,funds.amounts.chiens),pleasure,general:unused-pleasure+funds.amounts.generale+Math.ceil(funds.extra/2)};
     }));
+  }
+
+  const productLinkField=(label,value='')=>field(label,'link','url',value)+
+    '<button type="button" data-read-link>Récupérer la fiche</button><p data-link-status role="status"></p><img data-link-photo alt="Aperçu du produit" referrerpolicy="no-referrer" hidden style="width:110px;aspect-ratio:1;object-fit:contain;border-radius:10px">';
+  function bindProductLink(node,initialImage=''){
+    const input=node.elements.link;
+    const trigger=node.querySelector('[data-read-link]');
+    const message=node.querySelector('[data-link-status]');
+    const photo=node.querySelector('[data-link-photo]');
+    const hidden=document.createElement('input');
+    hidden.type='hidden';
+    hidden.name='imageUrl';
+    node.append(hidden);
+    const showImage=value=>{
+      hidden.value=url(value);
+      photo.hidden=!hidden.value;
+      if(hidden.value) photo.src=hidden.value;
+      else photo.removeAttribute('src');
+    };
+    showImage(initialImage);
+    let previous=input.value, sequence=0;
+    const importLink=async()=>{
+      const link=url(input.value.trim());
+      if(!link){showImage('');message.textContent=input.value?'Colle un lien HTTPS valide.':'';return;}
+      const request=++sequence;
+      previous=input.value;
+      trigger.disabled=true;
+      message.textContent='Recherche de la fiche…';
+      try{
+        const server=location.hostname.endsWith('emmacaulinech.netlify.app')?location.origin:'https://emmacaulinech.netlify.app';
+        const response=await fetch(server+'/.netlify/functions/product-link?'+new URLSearchParams({url:link}));
+        const result=await response.json();
+        if(!response.ok) throw Error(result.error||'Impossible de lire ce lien.');
+        if(request!==sequence||!node.isConnected||input.value!==previous) return;
+        if(!node.elements.name.value&&result.name) node.elements.name.value=result.name.slice(0,node.elements.name.maxLength>0?node.elements.name.maxLength:160);
+        if(node.elements.amount&&!node.elements.amount.value&&result.price) node.elements.amount.value=result.price;
+        if(node.elements.use&&!node.elements.use.value&&result.description) node.elements.use.value=result.description.slice(0,300);
+        showImage(result.image);
+        message.textContent='Vérifie la référence et les informations récupérées avant d’enregistrer.';
+      }catch(error){
+        if(request===sequence&&node.isConnected) message.textContent=error.message+' Tu peux compléter la fiche à la main.';
+      }finally{if(request===sequence) trigger.disabled=false;}
+    };
+    input.oninput=()=>{if(input.value!==previous){sequence++;trigger.disabled=false;showImage('');message.textContent='';}};
+    input.onchange=()=>{if(input.value!==previous) importLink();};
+    trigger.onclick=importLink;
+  }
+
+  function cardPhoto(item){
+    if(item.photo) return '<img data-photo="'+escape(item.photo)+'" alt="'+escape(item.name)+'" loading="lazy">';
+    if(url(item.imageUrl)) return '<img src="'+escape(url(item.imageUrl))+'" alt="'+escape(item.name)+'" loading="lazy" referrerpolicy="no-referrer">';
+    return '';
   }
 
   function hydratePhotos(){
@@ -279,29 +333,30 @@
       ${suggestion?`<p class="care-suggestion">${escape(suggestion.name)} rentre dans ton budget. Il te resterait ${money(funds.available-suggestion.amount)}.</p>`:''}
       <div class="care-toolbar">${button('show-wishes','Mes envies',board==='wishes')}${button('show-purchases','Mes plaisirs',board!=='wishes')}${button('pleasure','Je me suis fait plaisir')}</div>
       <div class="care-gallery">${cards.map(card=>`<article class="care-tile">
-      ${card.photo?`<img data-photo="${escape(card.photo)}" alt="${escape(card.name)}" loading="lazy">`:'<div class="care-photo-placeholder" aria-hidden="true">♡</div>'}
+      ${cardPhoto(card)||'<div class="care-photo-placeholder" aria-hidden="true">♡</div>'}
       <div><div class="care-heading"><strong>${escape(card.name)}</strong><span>${money(card.amount)}</span></div>
       ${board==='wishes'&&card.amount>funds.available?`<p>Il te manque ${money(card.amount-funds.available)}</p>`:''}
       <div class="care-toolbar">${card.link?`<a href="${escape(url(card.link))}" target="_blank" rel="noopener">Voir le produit ↗</a>`:''}
       ${board==='wishes'?button('buy:'+card.id,'J’ai acheté',true)+button('priority:'+card.id,card.priority?'♥ Prioritaire':'♡ Priorité'):''}
-      <details><summary>Options</summary>${card.photo?button('remove-photo:'+card.id,'Retirer la photo'):''}${button('remove-card:'+card.id,'Retirer du mur')}</details></div></div></article>`).join('')||'<p>Les photos que tu ajoutes apparaîtront ici.</p>'}</div></div>`;
+      <details><summary>Options</summary>${card.photo||card.imageUrl?button('remove-photo:'+card.id,'Retirer la photo'):''}${button('remove-card:'+card.id,'Retirer du mur')}</details></div></div></article>`).join('')||'<p>Les photos que tu ajoutes apparaîtront ici.</p>'}</div></div>`;
     hydratePhotos();
   }
 
   function wishForm(){
-    form('Ajouter une envie',field('Nom','name','text','','required maxlength="120"')+field('Prix (€)','amount','number','','required min=".01" step=".01"')+photoField+field('Lien d’achat','link','url')+'<label class="care-check"><input type="checkbox" name="priority"> Envie prioritaire</label>',async values=>{
+    const node=form('Ajouter une envie',field('Nom','name','text','','required maxlength="120"')+field('Prix (€)','amount','number','','required min=".01" step=".01"')+photoField+productLinkField('Lien d’achat')+'<label class="care-check"><input type="checkbox" name="priority"> Envie prioritaire</label>',async values=>{
       const identifier=id(), image=await miniPhoto(values.get('photo'));
       const name=values.get('name').trim(), amount=cents(values.get('amount'));
       if(!name||amount<=0||!Number.isSafeInteger(amount)) throw Error('Vérifie le nom et le prix.');
-      await save(data=>data.wishes.push({id:identifier,name,amount,link:url(values.get('link')),priority:values.has('priority'),photo:image?identifier:''}),{id:identifier,data:image});
+      await save(data=>data.wishes.push({id:identifier,name,amount,link:url(values.get('link')),priority:values.has('priority'),photo:image?identifier:'',imageUrl:image?'':url(values.get('imageUrl'))}),{id:identifier,data:image});
     });
+    bindProductLink(node);
   }
 
   const productCategories=['Visage','Corps','Cheveux','Maquillage','Autobronzant','À préciser'];
   function renderProducts(){
     main.innerHTML=`<div class="care-heading"><h3>Mes produits</h3><div class="care-toolbar">${button('product','+ Produit',true)}${button('group','Analyser des photos')}${button('import','Importer un inventaire')}</div></div>
       <div class="care-gallery">${state.products.map(product=>`<article class="care-tile">
-      ${product.photo?`<img data-photo="${escape(product.photo)}" loading="lazy" alt="${escape(product.name)}">`:''}
+      ${cardPhoto(product)}
       <div><small>${escape(product.category)}</small><h3>${escape(product.name)}</h3><p>${escape(product.use)}</p>
       ${product.ingredients?'<details><summary>Ingrédients</summary><p>'+escape(product.ingredients)+'</p></details>':''}
       ${button('edit-product:'+product.id,'Modifier')}</div></article>`).join('')||'<p>Ajoute les produits que tu possèdes pour composer tes routines.</p>'}</div>`;
@@ -313,14 +368,15 @@
       `<label>Catégorie<select name="category">${options(productCategories.map(value=>[value,value]))}</select></label>`+
       field('Utilité, texture et fini','use','text',product.use,'maxlength="300"')+
       `<label>Liste INCI<textarea name="ingredients" maxlength="3500">${escape(product.ingredients)}</textarea></label>`+
-      field('Lien produit ou source des ingrédients','link','url',product.link)+photoField,async values=>{
+      productLinkField('Lien produit ou source des ingrédients',product.link)+photoField,async values=>{
         const identifier=product.id||id(), image=await miniPhoto(values.get('photo')), photoId=id();
         const record={id:identifier,name:values.get('name').trim(),category:values.get('category'),use:values.get('use').trim(),
-          ingredients:values.get('ingredients').trim(),link:url(values.get('link')),photo:image?photoId:product.photo||''};
+          ingredients:values.get('ingredients').trim(),link:url(values.get('link')),photo:image?photoId:product.photo||'',imageUrl:image?'':url(values.get('imageUrl'))};
         if(!record.name) throw Error('Ajoute le nom du produit.');
         await save(data=>{data.products=data.products.filter(item=>item.id!==identifier).concat(record);},{id:photoId,data:image});
       });
     node.elements.category.value=product.category||'À préciser';
+    bindProductLink(node,product.imageUrl);
   }
 
   function normalizeProducts(records){
@@ -493,7 +549,7 @@
     if(name==='remove-photo'||name==='remove-card') return save(data=>{
       const card=data.wishes.find(item=>item.id===key)||data.entries.find(item=>item.id===key);
       if(!card) return;
-      if(name==='remove-photo') card.photo='';
+      if(name==='remove-photo'){card.photo='';card.imageUrl='';}
       else if(card.kind==='pleasure') card.show=false;
       else data.wishes=data.wishes.filter(item=>item.id!==key);
     });
