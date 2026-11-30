@@ -12,7 +12,7 @@
     ['generale','Épargne générale',20],['imprevus','Imprévus perso',12],['plaisir','Plaisir du mois',12]];
   const names=Object.fromEntries([...envelopes.map(([id,name])=>[id,name]),['reserve','Épargne plaisir'],['veto','Épargne Skyla & Madara']]);
   const defaults=()=>({fixed:fixedDefaults,weights:Object.fromEntries(envelopes.map(([id,,weight])=>[id,weight])),
-    entries:[],products:[],wishes:[],routines:[],careLog:[],closed:{}});
+    entries:[],products:[],wishes:[],routines:[],careLog:[],closed:{},paidFixed:{}});
   const iso=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
   const money=value=>new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format(value/100);
   const cents=value=>Math.round(Number(value)*100);
@@ -37,10 +37,14 @@
   const doc=()=>owner.collection('modules').doc('personalCare');
   const relation=(entry,key)=>entry.parts?.filter(part=>part.key===key).reduce((n,p)=>n+p.amount,0)||0;
 
+  function fixedForMonth(data,period){
+    return data.fixed.filter(item=>(!item.end||item.end>=period)&&(!item.yearMonth||item.yearMonth===Number(period.slice(5))));
+  }
+
   function budget(data, period){
     const items=data.entries.filter(item=>item.date.startsWith(period+'-'));
     const income=sum(items.filter(item=>item.kind==='income'));
-    const fixed=sum(data.fixed.filter(item=>!item.end||item.end>=period));
+    const fixed=sum(fixedForMonth(data,period));
     const base=Math.max(0,Math.min(income,monthsTarget)-fixed);
     const extra=Math.max(0,income-monthsTarget);
     let unassigned=base;
@@ -202,6 +206,7 @@
   function renderBudget(){
     const funds=budget(state,month);
     const closed=Boolean(state.closed[month]);
+    const charges=fixedForMonth(state,month);
     main.innerHTML=`<div class="care-toolbar">${field('Mois','month','month',month)}
       ${button('income','+ Versement',true)}${button('expense','+ Dépense')}${button('scan','Scanner un ticket')}${button('pleasure','Je me suis fait plaisir')}</div>
       <div class="care-metrics"><article><span>Versé ce mois</span><strong>${money(funds.income)}</strong></article>
@@ -211,10 +216,26 @@
       <div class="care-envelopes">${envelopes.filter(([key])=>key!=='generale').map(([key,label])=>`<div><span>${label}</span><strong>${money(funds.amounts[key])}</strong></div>`).join('')}</div></section>
       <section class="care-card"><h3>Mes épargnes</h3><div class="care-envelopes">
       ${[['Épargne générale',funds.general],['Épargne Skyla & Madara',funds.dogs],['Épargne plaisir',funds.reserve]].map(([label,amount])=>`<div><span>${label}</span><strong>${money(amount)}</strong></div>`).join('')}</div></section>
-      <section class="care-card"><div class="care-heading"><h3>Charges fixes</h3>${button('fixed','Gérer les charges')}</div></section>
+      <section class="care-card"><div class="care-heading"><h3>Charges fixes</h3>${button('fixed','Gérer les charges')}</div>
+      ${charges.map(item=>`<div class="care-line"><div><strong>${escape(item.name)}</strong><div>${item.amount?money(item.amount):'Montant à renseigner'} · ${escape(item.due||'Date à renseigner')}</div></div>
+      <label class="care-check"><input type="checkbox" data-fixed-paid="${escape(item.id)}" ${state.paidFixed?.[month]?.[item.id]?'checked':''}> Payée</label></div>`).join('')||'<p>Aucune charge prévue ce mois-ci.</p>'}
+      <p>Reste à payer · ${money(sum(charges.filter(item=>!state.paidFixed?.[month]?.[item.id])))}</p></section>
       <section class="care-card"><h3>Mouvements du mois</h3>
       ${state.entries.filter(item=>item.date.startsWith(month+'-')).slice().reverse().map(item=>`<div class="care-line"><span>${escape(item.date)} · ${escape(item.name)}</span><strong>${item.kind==='income'?'+':'−'}${money(item.amount)}</strong></div>`).join('')||'<p>Aucun mouvement ce mois-ci.</p>'}
       ${closed?'<p>Mois clôturé.</p>':month<iso().slice(0,7)?button('settle','Clôturer le mois'):''}</section>`;
+    const shownMonth=month;
+    for(const input of main.querySelectorAll('[data-fixed-paid]')){
+      input.onchange=async()=>{
+        const paid=input.checked, charge=input.dataset.fixedPaid;
+        input.disabled=true;
+        if(!await save(data=>{
+          const payments=data.paidFixed||={};
+          if(paid) (payments[shownMonth]||={})[charge]=true;
+          else if(payments[shownMonth]) delete payments[shownMonth][charge];
+        })) input.checked=!paid;
+        input.disabled=false;
+      };
+    }
     main.querySelector('[name=month]').onchange=event=>{if(event.target.value){month=event.target.value;render();}};
   }
 
@@ -689,16 +710,22 @@
 
   function fixedForm(){
     const rows=state.fixed;
-    form('Charges fixes',rows.map((row,index)=>`<div class="care-line">${field('Charge','name'+index,'text',row.name)}
-      ${field('Montant (€)','amount'+index,'number',row.amount/100,'min="0" step=".01"')}${field('Dernier mois','end'+index,'month',row.end)}</div>`).join('')+
-      '<p>Laisse le libellé vide pour retirer une charge.</p>'+field('Nouvelle charge','newName')+field('Montant (€)','newAmount','number','','min="0" step=".01"'),
+    const timing=(suffix,row={})=>field('Date ou fourchette estimée','due'+suffix,'text',row.due,'maxlength="80" placeholder="Ex. du 7 au 9"')+
+      `<label>Fréquence<select name="annual${suffix}">${options([['0','Tous les mois'],...Array.from({length:12},(_,i)=>[String(i+1),'Chaque année en '+new Date(2026,i,1).toLocaleDateString('fr-FR',{month:'long'})])])}</select></label>`;
+    const node=form('Charges fixes',rows.map((row,index)=>`<div class="care-line"><div>${field('Charge','name'+index,'text',row.name)}
+      ${field('Montant (€)','amount'+index,'number',row.amount/100,'min="0" step=".01"')}${field('Dernier mois','end'+index,'month',row.end)}</div><div>${timing(index,row)}</div></div>`).join('')+
+      '<p>Laisse le libellé vide pour retirer une charge.</p>'+field('Nouvelle charge','newName')+field('Montant (€)','newAmount','number','','min="0" step=".01"')+timing('new'),
       values=>save(data=>{
-        data.fixed=rows.flatMap((row,index)=>{
+        const updated=new Map(rows.map((row,index)=>{
           const name=values.get('name'+index).trim();
-          return name?[{id:row.id,name,amount:cents(values.get('amount'+index)),end:values.get('end'+index)}]:[];
-        });
-        if(values.get('newName').trim()) data.fixed.push({id:id(),name:values.get('newName').trim(),amount:cents(values.get('newAmount')),end:''});
+          return [row.id,name?{name,amount:cents(values.get('amount'+index)),end:values.get('end'+index),
+            due:values.get('due'+index).trim(),yearMonth:Number(values.get('annual'+index))}:null];
+        }));
+        data.fixed=data.fixed.flatMap(row=>updated.has(row.id)?(updated.get(row.id)?[{...row,...updated.get(row.id)}]:[]):[row]);
+        if(values.get('newName').trim()) data.fixed.push({id:id(),name:values.get('newName').trim(),amount:cents(values.get('newAmount')),end:'',
+          due:values.get('duenew').trim(),yearMonth:Number(values.get('annualnew'))});
       }));
+    rows.forEach((row,index)=>{node.elements['annual'+index].value=String(row.yearMonth||0);});
   }
 
   function weightsForm(){
