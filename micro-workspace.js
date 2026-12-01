@@ -270,7 +270,14 @@
       console.error('Agenda Planity Micro',error);
       toast('Impossible de synchroniser l’agenda Planity Micro.');
     }
-    await Promise.all([loadCV(),window.emmaMicroLoadTreasuryPlans().catch(error=>console.error('Échéances Micro',error))]);
+    await Promise.all([
+      loadCV(),
+      window.emmaMicroLoadTreasuryPlans().catch(error=>console.error('Échéances Micro',error)),
+      window.emmaMicroLoadSasDeposits().catch(error=>{
+        console.error('Acomptes SAS',error);
+        toast('Acomptes SAS indisponibles. La redevance affichée peut être incomplète.');
+      })
+    ]);
     renderAgenda();
     renderCaisseVirtuelle();
     chargementReussi=true;
