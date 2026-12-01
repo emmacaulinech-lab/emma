@@ -3660,6 +3660,11 @@ function caNet(rows){
   return ca;
 }
 
+function redevanceAcomptesSas(inPeriod){
+  return emmaMicroFrame ? (window.emmaMicroSasDeposits||[])
+    .filter(row=>inPeriod(row.date)).reduce((sum,row)=>sum+row.amount,0)*PARAMS.redev/100 : 0;
+}
+
 function redevDeposee(rows){
   const soumises=rows.filter(t=>t.typeCaisse!=='produit'&&t.horsRedevance!==true);
   const chq=soumises.filter(t=>t.reglement==='CHQ'&&t.montant>0).reduce((s,t)=>s+t.montant,0);
@@ -4629,7 +4634,7 @@ function renderVariables(){
   let html='';
   for(const mois of ml){
     const pm=prevMois(mois);
-    const redevPrev=redevDeposee(DB.caisse.filter(t=>inM(t.date,pm)));
+    const redevPrev=(redevDeposee(DB.caisse.filter(t=>inM(t.date,pm)))+redevanceAcomptesSas(t=>inM(t,pm)));
     const redevReel=DB.banque.filter(b=>inM(b.date,mois)&&b.nom==='REDEVANCE'&&b.montant<0).reduce((s,b)=>s+b.montant,0);
     const tvaPrev=tvaNette(pm);
     const tvaReel=DB.banque.filter(b=>inM(b.date,mois)&&b.nom==='TVA'&&b.montant<0).reduce((s,b)=>s+b.montant,0);
@@ -4876,7 +4881,7 @@ function cumulEspADeposerEmma(encaissements,charges,depots,deficit=0){
   return encaissements.map((credit,i)=>{const besoin=report+partDeficit+Number(credit||0)+Number(charges[i]||0);report=besoin+Number(depots[i]||0);return besoin;});
 }
 function renderRecap(){
-  const allMois=[...new Set([...DB.caisse.map(t=>dm(t.date)),...DB.banque.map(t=>dm(t.date)),...(DB.chargesLissees||[]).map(c=>c.moisDebut).filter(Boolean)])].sort().reverse();
+  const allMois=[...new Set([...DB.caisse.map(t=>dm(t.date)),...DB.banque.map(t=>dm(t.date)),...(DB.chargesLissees||[]).map(c=>c.moisDebut).filter(Boolean),...((emmaMicroFrame&&window.emmaMicroSasDeposits)||[]).map(row=>dm(row.date))])].sort().reverse();
   const reportsDeficit=new Map();
   const resultatsAvecReport=new Map();
   [...allMois].sort().forEach(mois=>{
@@ -4916,7 +4921,7 @@ function renderRecap(){
     const pm=prevMois(mois);
     const varEstim=DB.variables.filter(f=>f.mois===mois).reduce((s,f)=>s+(f.prev||0),0);
     const achatEstim=DB.variables.filter(f=>f.mois===mois&&f.nom==='ACHAT').reduce((s,f)=>s+(f.prev||0),0);
-    const redevAutoEstim=-(redevDeposee(DB.caisse.filter(t=>inM(t.date,pm))));
+    const redevAutoEstim=-((redevDeposee(DB.caisse.filter(t=>inM(t.date,pm)))+redevanceAcomptesSas(t=>inM(t,pm))));
     const tvaAutoEstim=-(tvaNette(pm));
     const totalEstim=fixEstim+lissageMensuel+salaireLisseMensuel+varEstim+redevAutoEstim+tvaAutoEstim-achatEstim;
     const chargeParSemaine=totalEstim/nw;
@@ -4934,8 +4939,8 @@ function renderRecap(){
     const totalReel=fixVarReel+redevTvaReel; // conservé pour compat (répartition hebdo)
 
     const caisseM=DB.caisse.filter(t=>inM(t.date,mois));
-    const redevTotale=redevDue(caisseM);
-    const redevDep=redevDeposee(caisseM);
+    const redevTotale=(redevDue(caisseM)+redevanceAcomptesSas(t=>inM(t,mois)));
+    const redevDep=(redevDeposee(caisseM)+redevanceAcomptesSas(t=>inM(t,mois)));
     const redevEcart=redevTotale-redevDep;
 
 
@@ -5172,8 +5177,8 @@ const espEcartTot=espEcartW.at(-1)||0;
 
     html+=`<tr><td colspan="${nw+2}" style="background:var(--sur2);font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);padding:6px 10px;font-weight:700;border-bottom:1px solid var(--brd)">REDEVANCE (${PARAMS.redev*100}%)</td></tr>`;
 
-    const redevDepW=weeks.map(wk=>redevDeposee(DB.caisse.filter(t=>inSem(t.date,y,m,wk.s,wk.e))));
-    const redevDueW=weeks.map(wk=>redevDue(DB.caisse.filter(t=>inSem(t.date,y,m,wk.s,wk.e))));
+    const redevDepW=weeks.map(wk=>(redevDeposee(DB.caisse.filter(t=>inSem(t.date,y,m,wk.s,wk.e)))+redevanceAcomptesSas(t=>inSem(t,y,m,wk.s,wk.e))));
+    const redevDueW=weeks.map(wk=>(redevDue(DB.caisse.filter(t=>inSem(t.date,y,m,wk.s,wk.e)))+redevanceAcomptesSas(t=>inSem(t,y,m,wk.s,wk.e))));
     const redevEcartW=redevDueW.map((v,i)=>v-redevDepW[i]);
 
     html+=row('→ Redevance déposée',redevDepW,redevDep,
@@ -5450,8 +5455,8 @@ function showVeri(mois, el){
   const fixEstim=fixRows.reduce((s,f)=>s+(f.prev||0),0);
   const fixReel=fixRows.reduce((s,f)=>s+f.montant,0);
   const pm=prevMois(mois);
-  const redevDepM=redevDeposee(cM);
-  const redevDueM=redevDue(cM);
+  const redevDepM=(redevDeposee(cM)+redevanceAcomptesSas(t=>inM(t,mois)));
+  const redevDueM=(redevDue(cM)+redevanceAcomptesSas(t=>inM(t,mois)));
   const tvaC=tvaCollectee(mois);
   const tvaD=tvaDed(mois);
   const tvaN=tvaNette(mois);
@@ -5514,7 +5519,7 @@ ${(()=>{
   const varRowsV=DB.variables.filter(f=>f.mois===mois&&f.nom!=='ACHAT');
   const fixEstimV=fixRowsV.reduce((s,f)=>s+(f.prev||0),0);
   const varEstimV=varRowsV.reduce((s,f)=>s+(f.prev||0),0);
-  const redevEstimV=-(redevDeposee(DB.caisse.filter(t=>inM(t.date,prevMois(mois)))));
+  const redevEstimV=-((redevDeposee(DB.caisse.filter(t=>inM(t.date,prevMois(mois))))+redevanceAcomptesSas(t=>inM(t,prevMois(mois)))));
   const tvaEstimV=-(tvaNette(prevMois(mois)));
   const totalEstimV=fixEstimV+varEstimV+redevEstimV+tvaEstimV;
   const chargeParSemV=weeks.length>0?totalEstimV/weeks.length:0;
@@ -5549,7 +5554,7 @@ ${(()=>{
   const varRowsV=DB.variables.filter(f=>f.mois===mois&&f.nom!=='ACHAT');
   const fixEstimV=fixRowsV.reduce((s,f)=>s+(f.prev||0),0);
   const varEstimV=varRowsV.reduce((s,f)=>s+(f.prev||0),0);
-  const redevEstimV=-(redevDeposee(DB.caisse.filter(t=>inM(t.date,prevMois(mois)))));
+  const redevEstimV=-((redevDeposee(DB.caisse.filter(t=>inM(t.date,prevMois(mois))))+redevanceAcomptesSas(t=>inM(t,prevMois(mois)))));
   const tvaEstimV=-(tvaNette(prevMois(mois)));
   const totalEstimV=fixEstimV+varEstimV+redevEstimV+tvaEstimV;
   const weeksV=semainesDuMois(y2,m2);
@@ -6655,7 +6660,7 @@ function ouvrirRapprochementCharge(banqueId){
   ['TVA','REDEVANCE'].forEach(nom=>{
     const existeDeja=DB.variables.some(v=>v.nom.trim().toUpperCase()===nom&&v.mois===mois);
     if(!existeDeja&&!chargesDispo.some(c=>c.nom===nom)){
-      const prev=nom==='TVA'?-(tvaNette(pm)):-(redevDeposee(DB.caisse.filter(t=>inM(t.date,pm))));
+      const prev=nom==='TVA'?-(tvaNette(pm)):-((redevDeposee(DB.caisse.filter(t=>inM(t.date,pm)))+redevanceAcomptesSas(t=>inM(t,pm))));
       chargesDispo.push({id:'virtual-'+nom,nom,type:'variables',prev,virtual:true});
     }
   });
@@ -6693,7 +6698,7 @@ async function validerRapprochementCharge(banqueId){
     type='variables';
     const mois=dm(b.date);
     const pm=prevMois(mois);
-    const prev=nom==='TVA'?-(tvaNette(pm)):-(redevDeposee(DB.caisse.filter(t=>inM(t.date,pm))));
+    const prev=nom==='TVA'?-(tvaNette(pm)):-((redevDeposee(DB.caisse.filter(t=>inM(t.date,pm)))+redevanceAcomptesSas(t=>inM(t,pm))));
     charge={id:genId(),mois,nom,montant:0,prev};
     DB.variables.push(charge);
   } else {
@@ -7235,7 +7240,7 @@ async function creerEtLierChargeAuto(banqueId){
   if(!charge){
     const pm=prevMois(mois);
     let prev=0;
-    if(nom==='REDEVANCE') prev=-(redevDeposee(DB.caisse.filter(t=>inM(t.date,pm))));
+    if(nom==='REDEVANCE') prev=-((redevDeposee(DB.caisse.filter(t=>inM(t.date,pm)))+redevanceAcomptesSas(t=>inM(t,pm))));
     else if(nom==='TVA') prev=-(tvaNette(pm));
     charge={id:genId(),mois,nom,montant:0,prev};
     DB.variables.push(charge);
@@ -7945,7 +7950,7 @@ function openSemaine(mois, idx){
   const fixEstim=DB.fixes.filter(f=>f.mois===mois).reduce((s,f)=>s+(f.prev||0),0);
   const varEstim=DB.variables.filter(f=>f.mois===mois).reduce((s,f)=>s+(f.prev||0),0);
   const achatEstim=DB.variables.filter(f=>f.mois===mois&&f.nom==='ACHAT').reduce((s,f)=>s+(f.prev||0),0);
-  const redevAutoEstim=-(redevDeposee(DB.caisse.filter(t=>inM(t.date,pm))));
+  const redevAutoEstim=-((redevDeposee(DB.caisse.filter(t=>inM(t.date,pm)))+redevanceAcomptesSas(t=>inM(t,pm))));
   const tvaAutoEstim=-(tvaNette(pm));
   const totalEstim=fixEstim+varEstim+redevAutoEstim+tvaAutoEstim-achatEstim;
   const chargeParSem=totalEstim/nw;
@@ -7965,8 +7970,8 @@ function openSemaine(mois, idx){
   const chargeAffichee=tresorerie?tresorerie.charges[idx]-achatsW:(isLastWeek?totalReel-chargeParSem*(nw-1):chargeParSem);
 
   // Redevance
-  const redevDueW=redevDue(caisseW);
-  const redevDepW=redevDeposee(caisseW);
+  const redevDueW=(redevDue(caisseW)+redevanceAcomptesSas(t=>inSem(t,y,m,wk.s,wk.e)));
+  const redevDepW=(redevDeposee(caisseW)+redevanceAcomptesSas(t=>inSem(t,y,m,wk.s,wk.e)));
 
   // ESP
   const deposes=tresorerie?tresorerie.depots[idx]:caisseW.filter(t=>t.reglement==='ESP'&&t.depose===true).reduce((s,t)=>s+Number(t.montant),0);
