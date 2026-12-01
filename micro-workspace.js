@@ -248,6 +248,38 @@
     if(vatField) vatField.disabled=true;
     const royaltyField=document.getElementById('pRedev');
     if(royaltyField) royaltyField.disabled=true;
+    const agendaReference=owner.collection('modules').doc('micro-agenda');
+    try{
+      const snapshot=await agendaReference.get();
+      const saved=snapshot.data()?.data;
+      if(saved){
+        const {date,data}=JSON.parse(saved);
+        agendaData=data;
+        if(date) document.getElementById('agenda-date').value=date;
+      }else if(agendaData?.length){
+        const date=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
+        await db.runTransaction(async transaction=>{
+          const latest=await transaction.get(agendaReference);
+          if(latest.exists) return;
+          transaction.set(agendaReference,emmaMicroFirestoreData({
+            data:JSON.stringify({date,data:agendaData}),updatedAt:new Date().toISOString()
+          }));
+        });
+      }
+    }catch(error){
+      console.error('Agenda Planity Micro',error);
+      toast('Impossible de synchroniser l’agenda Planity Micro.');
+    }
+    await Promise.all([
+      loadCV(),
+      window.emmaMicroLoadTreasuryPlans().catch(error=>console.error('Échéances Micro',error)),
+      window.emmaMicroLoadSasDeposits().catch(error=>{
+        console.error('Acomptes SAS',error);
+        toast('Acomptes SAS indisponibles. La redevance affichée peut être incomplète.');
+      })
+    ]);
+    renderAgenda();
+    renderCaisseVirtuelle();
     chargementReussi=true;
     applyParamsToUI();
     app.classList.add('visible');
