@@ -141,10 +141,14 @@
     && (row.paye===true||row.rapprocheBanque===true
       || (row.reglement==='ESP'&&row.depose===true)
       || (row.reglement==='CHQ'&&row.chqDepose===true));
-  const ancienneRedevanceDeposee=redevDeposee;
-  redevDeposee=rows=>ancienneRedevanceDeposee(rows.filter(prestationEncaissee));
-  redevDue=rows=>rows.filter(prestationEncaissee)
-    .reduce((sum,row)=>sum+Number(row.montant),0)*PARAMS.redev;
+  const baseRedevanceMicro=rows=>rows.reduce((sum,row)=>{
+    const part=['MARIE','GIULIA'].includes(row.praticien)?Number(PARAMS.tauxSoc):1;
+    return sum+Number(row.montant)*part;
+  },0);
+  redevDeposee=rows=>baseRedevanceMicro(rows.filter(row=>prestationEncaissee(row)
+    && (['CHQ','VIR','PLANITY'].includes(row.reglement)
+      || (row.reglement==='ESP'&&row.depose===true))))*PARAMS.redev;
+  redevDue=rows=>baseRedevanceMicro(rows.filter(prestationEncaissee))*PARAMS.redev;
 
   function modelesDeCharges(rows,table,month){
     const sourceMonth=rows.map(row=>row.mois).filter(value=>/^\d{4}-\d{2}$/.test(value)).sort().at(-1);
