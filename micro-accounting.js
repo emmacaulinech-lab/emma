@@ -696,6 +696,50 @@
     }finally{depositsButton.disabled=false;}
   };
 
+  function withdrawalWindow(charge){
+    const schedule=withdrawalDate(charge);
+    if(schedule){
+      const parts=schedule.match(/^(?:le\s+)?(\d{1,2})\s*(?:$)|^(?:(?:du|entre)\s+)?(?:le\s+)?(\d{1,2})\s*(?:au|et|[-–])\s*(?:le\s+)?(\d{1,2})(?:\s+du mois suivant)?\s*$/i);
+      if(!parts) return null;
+      const start=Number(parts[1]||parts[2]), end=Number(parts[3]||start);
+      if(start<1||start>31||end<1||end>31) return null;
+      const limitDay=(month,day)=>{
+        const [year,index]=month.split('-').map(Number);
+        return month+'-'+String(Math.min(day,new Date(Date.UTC(year,index,0)).getUTCDate())).padStart(2,'0');
+      };
+      return {from:limitDay(charge.mois,start),until:limitDay(end<start?addMonth(charge.mois):charge.mois,end)};
+    }
+    if(charge.datePrelevement!==undefined) return null;
+    const plan=treasuryPlans?.[charge.mois]?.items.find(item=>!(item.amount>0)&&treasuryKey(item.label)===treasuryKey(charge.nom));
+    return plan?{from:plan.date,until:plan.until||plan.date}:null;
+  }
+
+  function pendingWithdrawals(charges,now){
+    return charges.flatMap(charge=>{
+      const amount=-Math.round(Number(charge.prev)*100);
+      if(!Number.isSafeInteger(amount)||amount<=0||charge.paye===true||
+        (charge.banqueIds||[]).length||Number(charge.montant)<0) return [];
+      const period=withdrawalWindow(charge);
+      if(!period) return [];
+      const date=now<period.from?period.from:now>period.until?period.until:now;
+      return [{date,amount,name:charge.nom,...period}];
+    });
+  }
+
+  function fillPendingWithdrawals(line,pending,month,weeks){
+    const [year,index]=month.split('-').map(Number);
+    const entries=pending.filter(row=>row.date.startsWith(month+'-'));
+    const buckets=weeks.map(week=>entries.filter(row=>inSem(row.date,year,index,week.s,week.e)));
+    line.cells[0].textContent='À prélever cette semaine';
+    [...buckets,buckets.flat()].forEach((bucket,index)=>{
+      const cell=line.cells[index+1];
+      cell.textContent=money(bucket.reduce((sum,row)=>sum+row.amount,0));
+      cell.removeAttribute('onclick');
+      cell.title=bucket.map(row=>row.name+' · '+money(row.amount)+' · '+dlbl(row.from)
+        +(row.until!==row.from?' au '+dlbl(row.until):'')).join('\n');
+    });
+  }
+
   const originalRecap=renderRecap;
   renderRecap=function(){
     const result=originalRecap.apply(this,arguments);
@@ -707,6 +751,8 @@
         if(document.getElementById('recapC')?.isConnected) renderRecap();
       }).catch(()=>{}).finally(()=>{treasuryLoading=false;});
     }
+    const pending=pendingWithdrawals([...DB.fixes,...DB.variables],today());
+    const shownMonths=new Set();
     for(const card of recap.querySelectorAll('.card')){
       const header=card.querySelector('[onclick^="openSemaine"]');
       const month=header?.getAttribute('onclick').match(/openSemaine\('([0-9-]+)'/)?.[1];
@@ -715,21 +761,10 @@
       const weeks=semainesDuMois(year,index);
       if(treasuryPlans!==null) renderTreasury(card,month,weeks);
       const tbody=card.querySelector('tbody');
-      const debits=DB.banque.filter(row=>row.date?.startsWith(month+'-')&&bankAmount(row)<0);
       const line=[...tbody.rows].find(row=>row.cells[0]?.textContent.includes('Redevance + TVA réelles'));
       if(line){
-        line.cells[0].textContent='Prélevé cette semaine';
-        const totalDebits=rows=>money(rows.reduce((sum,row)=>sum-bankAmount(row),0));
-        weeks.forEach((week,i)=>{
-          const cell=line.cells[i+1];
-          cell.textContent=totalDebits(debits.filter(row=>inSem(row.date,year,index,week.s,week.e)));
-          cell.removeAttribute('title');
-          cell.removeAttribute('onclick');
-        });
-        const totalCell=line.cells[weeks.length+1];
-        totalCell.textContent=totalDebits(debits);
-        totalCell.removeAttribute('title');
-        totalCell.removeAttribute('onclick');
+        fillPendingWithdrawals(line,pending,month,weeks);
+        shownMonths.add(month);
       }
       const anchor=[...tbody.rows].find(row=>row.cells[0]?.textContent.includes('CA NET TOTAL'));
       if(!anchor) continue;
@@ -767,6 +802,19 @@
         for(const week of weeks) renderCell(items.filter(row=>inSem(row.date,year,index,week.s,week.e)),true);
         renderCell(items,false);
       }
+    }
+    const remainingMonths=[...new Set(pending.map(row=>row.date.slice(0,7)))].filter(month=>!shownMonths.has(month)).sort().reverse();
+    if(remainingMonths.length) recap.querySelector(':scope > .empty')?.remove();
+    for(const month of remainingMonths){
+      const [year,index]=month.split('-').map(Number);
+      const weeks=semainesDuMois(year,index);
+      const card=document.createElement('section');
+      card.className='card';
+      card.innerHTML=`<div class="card-hdr">${escape(mf(month))}</div><div style="overflow-x:auto"><table>
+        <thead><tr><th></th>${weeks.map(week=>`<th>${week.s} au ${week.e}/${index}</th>`).join('')}<th>TOTAL</th></tr></thead>
+        <tbody><tr>${'<td></td>'.repeat(weeks.length+2)}</tr></tbody></table></div>`;
+      fillPendingWithdrawals(card.querySelector('tbody tr'),pending,month,weeks);
+      recap.append(card);
     }
     return result;
   };
