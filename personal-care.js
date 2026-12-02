@@ -10,6 +10,7 @@
   ].map(([name,amount,end],i)=>({id:String(i),name,amount,end:end||''}));
   const envelopes=[['courses','Courses',26],['essence','Essence',15],['chiens','Skyla & Madara',15],
     ['generale','Épargne générale',20],['imprevus','Imprévus perso',12],['plaisir','Plaisir du mois',12]];
+  const fundingEnvelopes=[['fixed','Charges fixes'],...envelopes];
   const names=Object.fromEntries([...envelopes.map(([id,name])=>[id,name]),['reserve','Épargne plaisir'],['veto','Épargne Skyla & Madara']]);
   const defaults=()=>({fixed:fixedDefaults,weights:Object.fromEntries(envelopes.map(([id,,weight])=>[id,weight])),
     entries:[],products:[],wishes:[],visionMoments:[],visionOrder:{},routines:[],careLog:[],closed:{},paidFixed:{}});
@@ -43,40 +44,49 @@
 
   function budget(data, period){
     const items=data.entries.filter(item=>item.date.startsWith(period+'-'));
-    const income=sum(items.filter(item=>item.kind==='income'));
+    const receipts=items.filter(item=>item.kind==='income');
+    const income=sum(receipts);
+    const automatic=sum(receipts.filter(item=>!Array.isArray(item.allocations)));
+    const manual=receipts.flatMap(item=>item.allocations||[]);
+    const allocation=key=>sum(manual.filter(part=>part.key===key));
     const fixed=sum(fixedForMonth(data,period));
-    const base=Math.max(0,Math.min(income,monthsTarget)-fixed);
-    const extra=Math.max(0,income-monthsTarget);
+    const fixedFunded=Math.min(fixed,automatic+allocation('fixed'));
+    const base=Math.max(0,Math.min(automatic,monthsTarget)-Math.max(0,fixed-allocation('fixed')));
+    const extra=Math.max(0,automatic-monthsTarget);
+    const unallocated=income-automatic-sum(manual);
     let unassigned=base;
     const amounts=Object.fromEntries(envelopes.map(([key],index)=>{
       const amount=index===envelopes.length-1?unassigned:Math.floor(base*data.weights[key]/100);
       unassigned-=amount;
-      return [key,amount-items.reduce((n,item)=>n+relation(item,key),0)];
+      return [key,amount+allocation(key)-items.reduce((n,item)=>n+relation(item,key),0)];
     }));
     const earlier=data.entries.filter(item=>item.date.slice(0,7)<=period);
     const rollovers=Object.entries(data.closed).filter(([key])=>key<period).map(([,value])=>value);
     const pastMonths=[...new Set(earlier.filter(item=>item.kind==='income').map(item=>item.date.slice(0,7)))];
-    const savedSurplus=pastMonths.reduce((n,key)=>n+Math.floor(Math.max(0,sum(earlier.filter(item=>item.kind==='income'&&item.date.startsWith(key+'-')))-monthsTarget)/2),0);
+    const savedSurplus=pastMonths.reduce((n,key)=>n+Math.floor(Math.max(0,sum(earlier.filter(item=>item.kind==='income'&&!Array.isArray(item.allocations)&&item.date.startsWith(key+'-')))-monthsTarget)/2),0);
     const reserve=savedSurplus+rollovers.reduce((n,item)=>n+item.pleasure,0)-earlier.reduce((n,item)=>n+relation(item,'reserve'),0);
     const general=rollovers.reduce((n,item)=>n+item.general,0)+amounts.generale+Math.ceil(extra/2);
     const dogs=rollovers.reduce((n,item)=>n+item.dogs,0)-earlier.reduce((n,item)=>n+relation(item,'veto'),0);
-    return {income,fixed,extra,amounts,reserve,general,dogs,available:Math.max(0,amounts.plaisir)+Math.max(0,reserve)};
+    return {income,fixed,fixedFunded,unallocated,extra,amounts,reserve,general,dogs,available:Math.max(0,amounts.plaisir)+Math.max(0,reserve)};
   }
 
-  async function load(){
+  async function load(refresh=false){
     const account=userRef;
     if(!account||!currentUser||!chargementReussi) return false;
-    if(owner===account&&state) return true;
+    if(owner===account&&state&&(!refresh||busy)) return true;
     if(loading?.account===account) return loading.promise;
-    owner=account;
-    state=null;
-    boardStickers.clear();
+    if(owner!==account){
+      owner=account;
+      state=null;
+      boardStickers.clear();
+    }
+    const previousState=state;
     const pending={account,promise:null};
     pending.promise=(async()=>{
       try{
         const snapshot=await account.collection('modules').doc('personalCare').get();
         if(account!==userRef||account!==owner) return false;
-        state={...defaults(),...snapshot.data()};
+        if(state===previousState&&!busy) state={...defaults(),...snapshot.data()};
         return true;
       }catch(error){console.error(error);return false;}
       finally{if(loading===pending) loading=null;}
@@ -97,7 +107,7 @@
       host.querySelector('h2').focus({preventScroll:true});
     }
     status.textContent='Chargement…';
-    if(!await load()){status.textContent='Impossible de charger PERSO.';return;}
+    if(!await load(section==='Mon budget')){status.textContent='Impossible de charger PERSO.';return;}
     status.textContent='';
     render();
   }
@@ -217,8 +227,9 @@
     main.innerHTML=`<div class="care-toolbar">${field('Mois','month','month',month)}
       ${button('income','+ Versement',true)}${button('expense','+ Dépense')}${button('scan','Scanner un ticket')}${button('pleasure','Je me suis fait plaisir')}</div>
       <div class="care-metrics"><article><span>Versé ce mois</span><strong>${money(funds.income)}</strong></article>
-      <article><span>Charges fixes</span><strong>${money(funds.fixed)}</strong></article>
-      <article><span>Plaisir disponible</span><strong>${money(funds.available)}</strong></article></div>
+      <article><span>Charges fixes</span><strong>${money(funds.fixed)}</strong><small>${money(funds.fixedFunded)} mis de côté</small></article>
+      <article><span>Plaisir disponible</span><strong>${money(funds.available)}</strong><small>${money(Math.max(0,funds.amounts.plaisir))} ce mois + ${money(Math.max(0,funds.reserve))} d’épargne plaisir</small></article></div>
+      ${funds.unallocated>0?`<p>Recettes non réparties · ${money(funds.unallocated)}</p>`:''}
       <section class="care-card"><div class="care-heading"><h3>Mes enveloppes</h3>${button('weights','Modifier les %')}</div>
       <div class="care-envelopes">${envelopes.filter(([key])=>key!=='generale').map(([key,label])=>`<div><span>${label}</span><strong>${money(funds.amounts[key])}</strong></div>`).join('')}</div></section>
       <section class="care-card"><h3>Mes épargnes</h3><div class="care-envelopes">
@@ -246,18 +257,52 @@
     main.querySelector('[name=month]').onchange=event=>{if(event.target.value){month=event.target.value;render();}};
   }
 
+  function incomeAllocations(values,amount){
+    if(values.get('allocationMode')!=='manual') return null;
+    const allocations=fundingEnvelopes.map(([key])=>({key,amount:cents(values.get('fund-'+key))}));
+    if(allocations.some(part=>!Number.isSafeInteger(part.amount)||part.amount<0)||sum(allocations)>amount){
+      throw Error('La répartition doit être comprise entre 0 € et le montant de la recette.');
+    }
+    return allocations.filter(part=>part.amount>0);
+  }
+
+  function incomeFundingFields(){
+    return `<label>Répartition<select name="allocationMode">
+      <option value="manual">Choisir mes enveloppes</option>
+      <option value="automatic">Répartir automatiquement selon mon budget</option>
+    </select></label>
+    <div data-income-funding>${fundingEnvelopes.map(([key,label])=>
+      field(label+' (€)','fund-'+key,'number','','min="0" step=".01"')).join('')}
+      <p data-income-remaining aria-live="polite"></p>
+    </div>`;
+  }
+
+  function bindIncomeFunding(node){
+    const funding=node.querySelector('[data-income-funding]');
+    const remaining=funding.querySelector('[data-income-remaining]');
+    function update(){
+      funding.hidden=node.elements.allocationMode.value!=='manual';
+      const left=cents(node.elements.amount.value)-fundingEnvelopes.reduce((total,[key])=>
+        total+cents(node.elements['fund-'+key].value),0);
+      remaining.textContent=left<0?'Dépassement · '+money(-left):'Non réparti · '+money(left);
+    }
+    node.addEventListener('input',update);
+    update();
+  }
+
   function expenseForm(kind,prefill={},wish){
     const pleasure=kind==='pleasure', income=kind==='income';
     const node=form(income?'Ajouter un versement':pleasure?'Je me suis fait plaisir':'Ajouter une dépense',
       field('Date','date','date',prefill.date||(iso().startsWith(month)?iso():month+'-01'),'required')+
       field(income?'Libellé':'Achat','name','text',wish?.name||prefill.name||'', 'required maxlength="160"')+
       field('Montant (€)','amount','number',wish?(wish.amount?wish.amount/100:''):(prefill.amount||''),'min=".01" step=".01" required')+
-      (income?'':`<label>Enveloppe<select name="key">${options(pleasure?[['plaisir',names.plaisir],['reserve',names.reserve],['mix','Combiner les deux']]:[['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>`)+
+      (income?incomeFundingFields():`<label>Enveloppe<select name="key">${options(pleasure?[['plaisir',names.plaisir],['reserve',names.reserve],['mix','Combiner les deux']]:[['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>`)+
       (!income&&!pleasure?`<details><summary>Répartir sur deux enveloppes</summary><label>Deuxième enveloppe<select name="second"><option value="">Aucune</option>${options([['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>${field('Montant sur la deuxième enveloppe (€)','secondAmount','number','','min=".01" step=".01"')}</details>`:'')+
       (pleasure?photoField+productLinkField('Lien d’achat',wish?.link||'')+'<label class="care-check"><input name="product" type="checkbox"> Ajouter aussi à Mes produits</label>':''),
       async values=>{
         const date=values.get('date'), period=date.slice(0,7), amount=cents(values.get('amount')), name=values.get('name').trim();
         if(!name||!Number.isSafeInteger(amount)||amount<=0) throw Error('Vérifie le libellé et le montant.');
+        const allocations=income?incomeAllocations(values,amount):null;
         const identifier=id();
         const image=pleasure?await miniPhoto(values.get('photo'),true):'';
         const photo=image?identifier:wish?.photo||'';
@@ -282,13 +327,14 @@
               parts=[{key:'plaisir',amount:base},{key:'reserve',amount:amount-base}];
             }
           }
-          data.entries.push({id:identifier,date,name,amount,kind,parts,photo,imageUrl,link:url(values.get('link')),show:pleasure,scenePhoto:latestWish?.scenePhoto||''});
+          data.entries.push({id:identifier,date,name,amount,kind,parts,...(allocations?{allocations}:{}),photo,imageUrl,link:url(values.get('link')),show:pleasure,scenePhoto:latestWish?.scenePhoto||''});
           if(wish) data.wishes=data.wishes.filter(item=>item.id!==wish.id);
           const restocked=wish?.productId&&data.products.find(item=>item.id===wish.productId);
           if(restocked) restocked.empty=false;
           if(pleasure&&!restocked&&values.has('product')) data.products.push({id:id(),name,photo,imageUrl,link:url(values.get('link')),category:'À préciser',ingredients:'',use:''});
         },{id:identifier,data:image});
       });
+    if(income) bindIncomeFunding(node);
     if(pleasure) bindProductLink(node,wish?.imageUrl);
     const select=main.querySelector('[name=key]');
     if(select&&(wish||prefill.key)) select.value=wish?'mix':prefill.key;
@@ -298,7 +344,7 @@
     form('Clôturer '+month,'<p>Le reste de l’enveloppe des chiens va à leur réserve. Le surplus des autres enveloppes du quotidien est partagé entre l’épargne générale et l’épargne plaisir.</p>',()=>save(data=>{
       if(month>=iso().slice(0,7)||data.closed[month]) throw Error('Ce mois ne peut pas être clôturé.');
       const funds=budget(data,month);
-      if(funds.income<funds.fixed) throw Error('Les charges fixes de ce mois restent à couvrir.');
+      if(funds.fixedFunded<funds.fixed) throw Error('Les charges fixes de ce mois restent à couvrir.');
       const unused=Math.max(0,['courses','essence','imprevus','plaisir'].reduce((n,key)=>n+funds.amounts[key],0));
       const pleasure=Math.floor(unused/2);
       data.closed[month]={dogs:Math.max(0,funds.amounts.chiens),pleasure,general:unused-pleasure+funds.amounts.generale+Math.ceil(funds.extra/2)};
@@ -1039,7 +1085,11 @@
     return {routines,suggestions};
   }
 
-  nav.onclick=event=>{if(event.target.dataset.section){active=event.target.dataset.section;status.textContent='';render();}};
+  nav.onclick=event=>{
+    const section=event.target.dataset.section;
+    if(section==='Mon budget') return open(section,false);
+    if(section){active=section;status.textContent='';render();}
+  };
   main.onclick=event=>{
     const action=event.target.closest('[data-action]')?.dataset.action;
     if(!action||!state||busy) return;
