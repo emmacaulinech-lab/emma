@@ -541,6 +541,50 @@
   };
   window.emmaMicroLoadTreasuryPlans=refreshTreasuryPlans;
 
+  const defaultWithdrawalDates=new Map([
+    ['loyer','Le 5'], ['loyerscialm','Le 5'], ['scialm','Le 5'],
+    ['free','Du 4 au 6'], ['freebox','Du 4 au 6'], ['freepro','Du 4 au 6'],
+    ['freemobile','Du 26 au 30'], ['mobilefree','Du 26 au 30'],
+    ['planitypro','Du 17 au 19'], ['planity','Du 17 au 19'],
+    ['mma','Le 15'], ['edf','Du 31 au 3 du mois suivant']
+  ]);
+  const withdrawalDate=charge=>charge?.datePrelevement
+    ?? defaultWithdrawalDates.get(treasuryKey(charge?.nom)) ?? '';
+
+  const originalChargeForm=buildForm;
+  buildForm=function(ctx,id){
+    const html=originalChargeForm.apply(this,arguments);
+    if(ctx!=='fixes'&&ctx!=='variables') return html;
+    const charge=DB[ctx].find(row=>row.id===id);
+    return html+`<div class="fr">
+      <label for="fDatePrelevement">Date de prélèvement</label>
+      <input id="fDatePrelevement" type="text" maxlength="80"
+        value="${escape(withdrawalDate(charge))}" placeholder="Ex. le 5 ou du 4 au 6">
+    </div>`;
+  };
+
+  const originalSaveCharge=saveEntry_fb;
+  const originalSaveForm=saveEntry;
+  saveEntry=async function(){
+    const field=document.getElementById('fDatePrelevement');
+    if(!field||(mCtx!=='fixes'&&mCtx!=='variables')) return originalSaveForm.apply(this,arguments);
+    const table=mCtx;
+    const previous=DB[table].find(row=>row.id===mEditId);
+    const date=field.value.trim();
+    const saveWithDate=async function(col,entry){
+      if(col===table&&(!previous||entry.id===previous.id)){
+        saveEntry_fb=originalSaveCharge;
+        Object.assign(entry,{...previous,...entry,datePrelevement:date||(
+          previous||!defaultWithdrawalDates.has(treasuryKey(entry.nom))?'':defaultWithdrawalDates.get(treasuryKey(entry.nom))
+        )});
+      }
+      return originalSaveCharge.apply(this,arguments);
+    };
+    saveEntry_fb=saveWithDate;
+    try{return await originalSaveForm.apply(this,arguments);}
+    finally{if(saveEntry_fb===saveWithDate) saveEntry_fb=originalSaveCharge;}
+  };
+
   function showChargeDates(containerId,charges){
     for(const table of document.querySelectorAll('#'+containerId+' table')){
       const header=table.tHead.rows[0];
@@ -553,6 +597,11 @@
         const id=row.querySelector('button[onclick^="editEntry"]')?.getAttribute('onclick').split("'")[3];
         const charge=charges.find(item=>item.id===id);
         if(!charge) continue;
+        const scheduled=withdrawalDate(charge);
+        if(scheduled||charge.datePrelevement!==undefined){
+          date.textContent=scheduled||'—';
+          continue;
+        }
         const actual=DB.banque.filter(item=>(charge.banqueIds||[]).includes(item.id)&&bankAmount(item)<0).map(item=>item.date);
         const planned=treasuryPlans?.[charge.mois]?.items.filter(item=>!(item.amount>0)&&treasuryKey(item.label)===treasuryKey(charge.nom))||[];
         date.textContent=actual.length?[...new Set(actual)].sort().map(dlbl).join(', ')
