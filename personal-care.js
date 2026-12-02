@@ -239,7 +239,7 @@
       <label class="care-check"><input type="checkbox" data-fixed-paid="${escape(item.id)}" ${state.paidFixed?.[month]?.[item.id]?'checked':''}> Payée</label></div>`).join('')||'<p>Aucune charge prévue ce mois-ci.</p>'}
       <p>Reste à payer · ${money(sum(charges.filter(item=>!state.paidFixed?.[month]?.[item.id])))}</p></section>
       <section class="care-card"><h3>Mouvements du mois</h3>
-      ${state.entries.filter(item=>item.date.startsWith(month+'-')).slice().reverse().map(item=>`<div class="care-line"><span>${escape(item.date)} · ${escape(item.name)}</span><strong>${item.kind==='income'?'+':'−'}${money(item.amount)}</strong></div>`).join('')||'<p>Aucun mouvement ce mois-ci.</p>'}
+      ${state.entries.filter(item=>item.date.startsWith(month+'-')).slice().reverse().map(item=>`<div class="care-line"><span>${escape(item.date)} · ${escape(item.name)}</span><strong>${item.kind==='income'?'+':'−'}${money(item.amount)}</strong>${closed?'':button('edit-movement:'+escape(item.id),'Modifier')+button('delete-movement:'+escape(item.id),'Supprimer')}</div>`).join('')||'<p>Aucun mouvement ce mois-ci.</p>'}
       ${closed?'<p>Mois clôturé.</p>':month<iso().slice(0,7)?button('settle','Clôturer le mois'):''}</section>`;
     const shownMonth=month;
     for(const input of main.querySelectorAll('[data-fixed-paid]')){
@@ -290,29 +290,40 @@
     update();
   }
 
-  function expenseForm(kind,prefill={},wish){
+  function movementVersion(entry){
+    const pairs=parts=>parts?.map(({key,amount})=>[key,amount]);
+    return JSON.stringify([entry.date,entry.name,entry.amount,entry.kind,pairs(entry.parts),pairs(entry.allocations)]);
+  }
+
+  function expenseForm(kind,prefill={},wish,editing=null){
     const pleasure=kind==='pleasure', income=kind==='income';
-    const node=form(income?'Ajouter un versement':pleasure?'Je me suis fait plaisir':'Ajouter une dépense',
+    const node=form(editing?'Modifier le mouvement':income?'Ajouter un versement':pleasure?'Je me suis fait plaisir':'Ajouter une dépense',
       field('Date','date','date',prefill.date||(iso().startsWith(month)?iso():month+'-01'),'required')+
       field(income?'Libellé':'Achat','name','text',wish?.name||prefill.name||'', 'required maxlength="160"')+
       field('Montant (€)','amount','number',wish?(wish.amount?wish.amount/100:''):(prefill.amount||''),'min=".01" step=".01" required')+
       (income?incomeFundingFields():`<label>Enveloppe<select name="key">${options(pleasure?[['plaisir',names.plaisir],['reserve',names.reserve],['mix','Combiner les deux']]:[['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>`)+
       (!income&&!pleasure?`<details><summary>Répartir sur deux enveloppes</summary><label>Deuxième enveloppe<select name="second"><option value="">Aucune</option>${options([['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>${field('Montant sur la deuxième enveloppe (€)','secondAmount','number','','min=".01" step=".01"')}</details>`:'')+
-      (pleasure?photoField+productLinkField('Lien d’achat',wish?.link||'')+'<label class="care-check"><input name="product" type="checkbox"> Ajouter aussi à Mes produits</label>':''),
+      (pleasure&&!editing?photoField+productLinkField('Lien d’achat',wish?.link||'')+'<label class="care-check"><input name="product" type="checkbox"> Ajouter aussi à Mes produits</label>':''),
       async values=>{
         const date=values.get('date'), period=date.slice(0,7), amount=cents(values.get('amount')), name=values.get('name').trim();
         if(!name||!Number.isSafeInteger(amount)||amount<=0) throw Error('Vérifie le libellé et le montant.');
         const allocations=income?incomeAllocations(values,amount):null;
-        const identifier=id();
-        const image=pleasure?await miniPhoto(values.get('photo'),true):'';
+        const identifier=editing?.id||id();
+        const image=pleasure&&!editing?await miniPhoto(values.get('photo'),true):'';
         const photo=image?identifier:wish?.photo||'';
         const imageUrl=image?'':url(values.get('imageUrl'));
         await save(data=>{
           if(data.closed[period]) throw Error('Ce mois est déjà clôturé.');
           const latestWish=wish&&data.wishes.find(item=>item.id===wish.id);
           if(wish&&!latestWish) throw Error('Cette envie a déjà été traitée.');
+          const index=editing?data.entries.findIndex(item=>item.id===editing.id):-1;
+          const previous=data.entries[index];
+          if(editing){
+            if(!previous||movementVersion(previous)!==movementVersion(editing)) throw Error('Ce mouvement a changé. Rouvre le budget avant de le modifier.');
+            if(data.closed[previous.date.slice(0,7)]) throw Error('Ce mois est déjà clôturé.');
+          }
           const key=values.get('key');
-          const funds=budget(data,period);
+          const funds=pleasure?budget(editing?{...data,entries:data.entries.filter(item=>item.id!==identifier)}:data,period):null;
           let parts=income?[]:[{key,amount}];
           if(!income&&!pleasure&&values.get('second')){
             const second=values.get('second'), part=cents(values.get('secondAmount'));
@@ -327,6 +338,13 @@
               parts=[{key:'plaisir',amount:base},{key:'reserve',amount:amount-base}];
             }
           }
+          if(editing){
+            const entry={...previous,date,name,amount,parts};
+            if(allocations) entry.allocations=allocations;
+            else delete entry.allocations;
+            data.entries[index]=entry;
+            return;
+          }
           data.entries.push({id:identifier,date,name,amount,kind,parts,...(allocations?{allocations}:{}),photo,imageUrl,link:url(values.get('link')),show:pleasure,scenePhoto:latestWish?.scenePhoto||''});
           if(wish) data.wishes=data.wishes.filter(item=>item.id!==wish.id);
           const restocked=wish?.productId&&data.products.find(item=>item.id===wish.productId);
@@ -334,8 +352,21 @@
           if(pleasure&&!restocked&&values.has('product')) data.products.push({id:id(),name,photo,imageUrl,link:url(values.get('link')),category:'À préciser',ingredients:'',use:''});
         },{id:identifier,data:image});
       });
+    if(editing&&income){
+      node.elements.allocationMode.value=Array.isArray(editing.allocations)?'manual':'automatic';
+      for(const part of editing.allocations||[]){
+        const field=node.elements.namedItem('fund-'+part.key);
+        if(field) field.value=part.amount/100;
+      }
+    }
+    if(editing&&!income&&!pleasure&&editing.parts?.[1]){
+      const second=editing.parts[1];
+      node.elements.second.value=second.key;
+      node.elements.secondAmount.value=second.amount/100;
+      node.querySelector('details').open=true;
+    }
     if(income) bindIncomeFunding(node);
-    if(pleasure) bindProductLink(node,wish?.imageUrl);
+    if(pleasure&&!editing) bindProductLink(node,wish?.imageUrl);
     const select=main.querySelector('[name=key]');
     if(select&&(wish||prefill.key)) select.value=wish?'mix':prefill.key;
   }
@@ -1094,6 +1125,22 @@
     const action=event.target.closest('[data-action]')?.dataset.action;
     if(!action||!state||busy) return;
     const [name,key]=action.split(':');
+    if(name==='edit-movement'||name==='delete-movement'){
+      const entry=state.entries.find(item=>item.id===key);
+      if(!entry) return;
+      if(name==='edit-movement'){
+        const parts=(entry.parts||[]).filter(part=>part.amount>0);
+        const envelope=entry.kind==='pleasure'&&parts.length>1?'mix':parts[0]?.key;
+        return expenseForm(entry.kind,{date:entry.date,name:entry.name,amount:entry.amount/100,key:envelope},null,entry);
+      }
+      if(confirm('Supprimer ce mouvement ? Les enveloppes seront recalculées.')) return save(data=>{
+        const current=data.entries.find(item=>item.id===key);
+        if(!current||movementVersion(current)!==movementVersion(entry)) throw Error('Ce mouvement a changé. Rouvre le budget avant de le supprimer.');
+        if(data.closed[current.date.slice(0,7)]) throw Error('Ce mois est déjà clôturé.');
+        data.entries=data.entries.filter(item=>item.id!==key);
+      });
+      return;
+    }
     if(name==='vision-reorder'){
       const currentBoard=board;
       save(data=>{
