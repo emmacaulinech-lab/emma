@@ -13,6 +13,9 @@
       user:chargementReussi&&currentUser?.uid===emmaValidatedUid?currentUser:null,
       owner:userRef,auth,db
     });
+    window.emmaMicroUpdateSasCaisse=(uid,rows)=>{
+      if(window.emmaMicroSession().user?.uid===uid) DB.caisse=JSON.parse(JSON.stringify(rows));
+    };
     window.fermerComptaMicro=()=>{
       if(frame) frame.hidden=true;
       app.classList.add('visible');
@@ -136,6 +139,145 @@
     };
   }
 
+  const sasMode='SAS';
+  const originalSasForm=buildForm;
+  buildForm=function(ctx,id){
+    const html=originalSasForm.apply(this,arguments);
+    if(ctx!=='caisse') return html;
+    const entry=DB.caisse.find(row=>row.id===id);
+    return html.replace(/(<select id="fMode">[\s\S]*?)(<\/select>)/,
+      '$1<option value="SAS"'+(entry?.reglement===sasMode?' selected':'')+'>Encaissé par la SAS</option>$2')
+      +'<div class="fr" id="sasPaymentDateField"'+(entry?.reglement===sasMode?'':' hidden')+'>'
+      +'<label for="sasPaymentDate">Date d’encaissement SAS</label><input id="sasPaymentDate" type="date" value="'
+      +(entry?.sasPaymentDate||'')+'"></div>';
+  };
+  document.addEventListener('change',event=>{
+    const field=document.getElementById('sasPaymentDateField');
+    if(event.target.id==='fMode'&&field) field.hidden=event.target.value!==sasMode;
+  });
+  const modeFilter=document.getElementById('cm');
+  if(modeFilter) modeFilter.add(new Option('Encaissé par la SAS',sasMode));
+
+  const originalAuto=renderAuto;
+  renderAuto=function(){
+    const rows=DB.caisse;
+    DB.caisse=rows.map(row=>row.reglement===sasMode?{...row,reglement:'PLANITY'}:row);
+    try{return originalAuto.apply(this,arguments);}
+    finally{DB.caisse=rows;}
+  };
+
+  let savingSas=false;
+  const normalizeSasName=name=>String(name||'').trim().toLowerCase();
+  const sameSasPayment=(row,entry)=>row.date===entry.sasPaymentDate&&
+    normalizeSasName(row.nom)===normalizeSasName(entry.nom)&&
+    Math.round(Number(row.montant)*100)===Math.round(entry.montant*100)&&
+    (row.praticien||'')===(entry.praticien||'');
+  const sasRowLinked=(row,bank)=>row.rapprocheBanque||row.chqDepose||
+    bank.some(movement=>(movement.caisseIds||[]).includes(row.id));
+
+  async function saveSasPair(previous,entry,rowId){
+    if(savingSas) return false;
+    savingSas=true;
+    const micro=owner.collection('modules').doc('micro-comptabilite');
+    const sas=owner.collection('modules').doc('comptabilite');
+    const fallback=owner.collection('data').doc('main');
+    const deposits=owner.collection('modules').doc('microPlanitySasDeposits');
+    const write=(transaction,ref,data)=>transaction.set(ref,emmaMicroFirestoreData(data),emmaMicroFirestoreData({merge:true}));
+    try{
+      const result=await db.runTransaction(async transaction=>{
+        const [microDoc,sasDoc,depositDoc]=await Promise.all([transaction.get(micro),transaction.get(sas),transaction.get(deposits)]);
+        if(window.parent.emmaMicroSession().user?.uid!==user.uid) throw Error('Session modifiée.');
+        const microData=microDoc.data()||{}, sasData=sasDoc.data()||{};
+        const old=sasData.caisse==null||sasData.banque==null?(await transaction.get(fallback)).data()||{}:{};
+        const microRows=JSON.parse(microData.caisse||'[]');
+        let sasRows=JSON.parse(sasData.caisse??old.caisse??'[]');
+        const sasBank=JSON.parse(sasData.banque??old.banque??'[]');
+        const microBank=JSON.parse(microData.banque||'[]');
+        const current=microRows.find(row=>row.id===rowId);
+        if(Boolean(previous)!==Boolean(current)||previous&&
+          (previous.montant!==current.montant||previous.reglement!==current.reglement||previous.date!==current.date||previous.nom!==current.nom)){
+          throw Error('Cette ligne a changé sur un autre appareil. Rouvre la Caisse Micro.');
+        }
+        if(current&&current.reglement!==sasMode&&(current.depose&&current.reglement==='ESP'||sasRowLinked(current,microBank))){
+          throw Error('Annule d’abord le rapprochement bancaire de cette ligne Micro.');
+        }
+        const mirrorId='micro-sas-'+rowId;
+        const mirror=sasRows.find(row=>row.id===mirrorId&&row.sourceMicroSas===rowId);
+        const isSas=entry?.reglement===sasMode;
+        const keepMirror=mirror&&isSas&&sameSasPayment(mirror,entry)&&mirror.prestation===entry.prestation;
+        if(mirror&&!keepMirror){
+          if(sasRowLinked(mirror,sasBank)) throw Error('La copie SAS est rapprochée. Annule son rapprochement avant de modifier ou supprimer cette ligne.');
+          sasRows=sasRows.filter(row=>row.id!==mirrorId);
+        }
+        if(isSas&&!keepMirror){
+          const matches=sasRows.filter(row=>sameSasPayment(row,entry));
+          if(matches.length>1||matches.some(row=>row.sourceMicroSas)||
+            microRows.some(row=>row.id!==rowId&&row.reglement===sasMode&&sameSasPayment({...row,date:row.sasPaymentDate},entry))){
+            throw Error('Cette opération SAS correspond déjà à une autre ligne. Vérifie les deux caisses.');
+          }
+          if(!matches.length){
+            const {sasPaymentDate,...copy}=entry;
+            sasRows=[...sasRows,{...copy,id:mirrorId,date:sasPaymentDate,reglement:'PLANITY',
+              ignorerRapprochement:false,depose:true,sourceMicroSas:rowId}];
+          }
+        }
+        const next=[...microRows.filter(row=>row.id!==rowId),...(entry?[entry]:[])];
+        const legacy=depositDoc.data()?.entries||[];
+        const matches=isSas?legacy.filter(row=>row.date===entry.date&&
+          normalizeSasName(row.label)===normalizeSasName(entry.nom)&&row.amount===Math.round(entry.montant*100)):[];
+        if(matches.length>1) throw Error('Plusieurs anciens acomptes correspondent. Vérifie les anciens acomptes SAS.');
+        const remaining=matches.length?legacy.filter(row=>row.id!==matches[0].id):legacy;
+        write(transaction,micro,{caisse:JSON.stringify(next)});
+        if(mirror&&!keepMirror||isSas&&!keepMirror) write(transaction,sas,{caisse:JSON.stringify(sasRows)});
+        if(matches.length) write(transaction,deposits,{entries:remaining});
+        return {next,sasRows,remaining};
+      });
+      DB.caisse=result.next;
+      window.emmaMicroSasDeposits=result.remaining;
+      if(!testMode) window.parent.emmaMicroUpdateSasCaisse(user.uid,result.sasRows);
+      return true;
+    }catch(error){toast(error.message||'Enregistrement des deux caisses impossible.');return false;}
+    finally{savingSas=false;}
+  }
+
+  const originalSaveSasEntry=saveEntry;
+  saveEntry=async function(addAnother=false){
+    if(savingSas) return;
+    const previous=mCtx==='caisse'?DB.caisse.find(row=>row.id===mEditId):null;
+    const mode=mCtx==='caisse'?g('fMode'):'';
+    if(mode!==sasMode&&previous?.reglement!==sasMode) return originalSaveSasEntry.apply(this,arguments);
+    const isSas=mode===sasMode;
+    const id=previous?.id||genId(),date=g('fDate'),nom=g('fNom').trim(),montant=Number(g('fMnt'));
+    const sasPaymentDate=g('sasPaymentDate')||date;
+    const typeCaisse=g('fTypeCaisse')||'prestation', produit=g('fProduit').trim();
+    if(!date||!nom||!Number.isFinite(montant)||montant<=0||(typeCaisse==='produit'&&!produit)){
+      toast('Vérifie la date, le nom et le montant.');return;
+    }
+    const entry={...previous,id,date,nom,montant,tel:g('fTel'),typeCaisse,
+      praticien:typeCaisse==='produit'?'':g('fPrat'),produit:typeCaisse==='produit'?produit:'',
+      prestation:typeCaisse==='produit'?'🛍️ '+produit:g('fPrest'),horsRedevance:typeCaisse==='produit',
+      reglement:mode,paye:isSas||['PLANITY','CHQ'].includes(mode)||(mode!=='VIR'&&g('fPaye')==='1'),
+      depose:['PLANITY','CHQ','VIR'].includes(mode),rapprocheBanque:false,chqDepose:false,ignorerRapprochement:isSas};
+    if(isSas) entry.sasPaymentDate=sasPaymentDate;
+    else delete entry.sasPaymentDate;
+    if(await saveSasPair(previous,entry,id)){
+      if(addAnother) openModal('caisse');
+      else closeMo('mainModal');
+      renderAll();
+      toast('✓ Enregistré');
+    }
+  };
+
+  const originalDeleteSasEntry=delEntry;
+  delEntry=async function(table,id){
+    const entry=table==='caisse'?DB.caisse.find(row=>row.id===id):null;
+    if(entry?.reglement!==sasMode) return originalDeleteSasEntry.apply(this,arguments);
+    if(confirm('Supprimer cette ligne Micro et sa copie automatique dans la SAS ?')&&await saveSasPair(entry,null,id)){
+      renderAll();
+      toast('Supprimé');
+    }
+  };
+
   const prestationEncaissee=row=>(!row.typeCaisse||row.typeCaisse==='prestation')
     && row.horsRedevance!==true && row.montant>0
     && (row.paye===true||row.rapprocheBanque===true
@@ -146,7 +288,7 @@
     return sum+Number(row.montant)*part;
   },0);
   redevDeposee=rows=>baseRedevanceMicro(rows.filter(row=>prestationEncaissee(row)
-    && (['CHQ','VIR','PLANITY'].includes(row.reglement)
+    && (['CHQ','VIR','PLANITY',sasMode].includes(row.reglement)
       || (row.reglement==='ESP'&&row.depose===true))))*PARAMS.redev;
   redevDue=rows=>baseRedevanceMicro(rows.filter(prestationEncaissee))*PARAMS.redev;
 
