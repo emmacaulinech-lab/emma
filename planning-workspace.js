@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   const homeModule = import('./modules/day-planning-home.js?v=41');
-  const glowModule = import('./modules/day-planning-glow.js?v=36');
+  const glowModule = import('./modules/day-planning-glow.js?v=37');
   syncAgendaVersJournal = async function (rows = agendaData, day = document.getElementById('agenda-date')?.value || new Date().toLocaleDateString('sv-SE', {timeZone:'Europe/Paris'})) {
     const account = userRef;
     if (!account || !chargementReussi || !Array.isArray(rows) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw Error('Planning indisponible pour cet import.');
@@ -577,6 +577,7 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
           ingredients:recipe.ingredients, steps:recipe.etapes || recipe.steps,
         })),
         todayMeals: () => nutritionJourSaisieGlow(dateLocaleISO()).repas || [],
+        recentFeedback: () => bilanFastFoodNutritionGlow(contexteRepasRecentsGlow(dateLocaleISO())),
         edit: meal => ouvrirConsommationV2Glow(meal.type, null, dateLocaleISO(), meal.id),
         history: () => renderHistoriqueNutritionGlow(),
         async analyze(type, text) {
@@ -587,24 +588,31 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
             'Réponds en JSON {"name":"plat","ingredients":[{"nom":"aliment","quantite":100,"unite":"g"}],"steps":["préparation possible"]}. Description : ' + JSON.stringify(text),
             'EMMA prépare ta fiche…');
           if (!result || !Array.isArray(result.ingredients)) throw Error('Analyse illisible. Tu peux saisir les ingrédients à la main.');
-          return prefillNutrition({...result,name:typeof result.name === 'string' && result.name.trim() ? result.name : text}, type, text);
+          const name = typeof result.name === 'string' && result.name.trim() ? result.name.trim() : text;
+          const enseigne = text.match(enseigneFastFoodNutritionGlow)?.[0];
+          return prefillNutrition({ ...result, name:enseigne && !enseigneFastFoodNutritionGlow.test(name) ? name + ' · ' + enseigne : name }, type, text);
         },
         sport: renderGlowSport,
-        async suggest(type, personal = false) {
+        async suggest(type, personal = false, clarification = '') {
           const recipes = recettesDisponiblesPlanGlow().map(({id,nom,ingredients}) => ({id,nom,ingredients})).slice(0, 25);
-          const recent = joursHistoriqueNutritionGlow().slice(0, 7).flatMap(day => day.repas)
-            .map(meal => meal.nom || meal.aliments?.map(item => item.nom || item).join(' · ')).filter(Boolean);
+          const recent = contexteRepasRecentsGlow(dateLocaleISO());
+          const recentFeedback = bilanFastFoodNutritionGlow(recent);
           const sport = bilanSportJourGlow(dateLocaleISO());
           const result = await demanderJSONNutritionGlow(
             (personal ? 'Propose une seule idée concrète pour ' : 'Propose 2 ou 3 idées variées pour ') + getNomTypeRepasGlow(type) +
             '. Objectifs d’Emma : des repas suffisamment nourrissants et simples, soutenir les séances et la progression des fessiers, garder une taille fine. Ne promets aucun effet localisé et ne propose pas de restriction calorique. ' +
             (personal ? 'Dans reason, explique en une phrase pourquoi cette idée convient à son prochain repas, en te fondant sur les repas saisis et l’activité si disponibles. Si peu de données sont saisies, propose un repas adapté à ses goûts et objectifs sans supposer de carence, d’excès ni de besoin de compenser. Choisis un emoji représentant le plat. ' : '') +
+            'Quand les déjeuners fast-food se répètent dans le journal ou sont signalés par Emma, nomme cette habitude directement et propose une alternative adaptée à son prochain déjeuner. Si elle consulte pour un autre repas, conseille aussi ce repas normalement. ' +
+            (personal && !clarification ? 'Si une information changerait vraiment ton conseil (par exemple repas pris sur le pouce par manque de temps ou choix de restaurants à proximité), tu peux répondre avec {"question":"une seule question concrète"} à la place des idées. ' : '') +
             'Évite les repas récents et réutilise une recette enregistrée pertinente si possible. Goûts : fond de veau, ail, échalotes, herbes de Provence. ' +
             'Évite citron, asperges grillées, paprika, crevettes, brocoli, tofu, soja, gingembre, panais, champignons, curry, pois chiches, lentilles, tomates crues, saucisses, porc cuit, lait, avoine, noix, feta, thon, olives et miel ; pas de viande rouge le midi. ' +
             'Tiens compte des repas notés aujourd’hui pour varier les idées, sans demander de compensation et sans conclure à un excès à partir d’un journal incomplet. ' +
-            JSON.stringify({recipes,recent,todayMeals:nutritionJourSaisieGlow(dateLocaleISO()).repas||[],sport:{minutes:sport.minutes,seances:sport.seances}}) +
+            JSON.stringify({recipes,recent,recentFeedback,clarification,todayMeals:nutritionJourSaisieGlow(dateLocaleISO()).repas||[],sport:{minutes:sport.minutes,seances:sport.seances}}) +
             ' ' + quantityInstructions + 'Réponds {"ideas":[{"name":"plat","reason":"raison courte","emoji":"🍓","recipeId":null,"ingredients":[{"nom":"aliment","quantite":100,"unite":"g"}],"steps":["étape"]}]}. Quantités pour une portion.',
             'EMMA cherche ton repas…');
+          if (personal && !clarification && typeof result?.question === 'string' && result.question.trim()) {
+            return { question:result.question.trim() };
+          }
           const ideas = (Array.isArray(result?.ideas) ? result.ideas : []).slice(0, personal ? 1 : 3)
             .filter(item => typeof item?.name === 'string' && item.name.trim());
           const filled = await Promise.allSettled(ideas.map(item => prefillNutrition(item, type)));

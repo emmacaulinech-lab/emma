@@ -17736,6 +17736,30 @@ function joursHistoriqueNutritionGlow(){
     return [...parDate.values()].filter(j=>j.repas.length).sort((a,b)=>b.date.localeCompare(a.date));
 }
 
+const enseigneFastFoodNutritionGlow = /\b(?:quick|mc[ .’'-]*do(?:nald(?:['’]s|s)?)?|burger king|kfc|fast[ -]?food)\b/i;
+
+function contexteRepasRecentsGlow(date, repasModifieId){
+    const debut=new Date(date+'T12:00:00Z');
+    debut.setUTCDate(debut.getUTCDate()-6);
+    const depuis=debut.toISOString().slice(0,10);
+    return joursHistoriqueNutritionGlow().filter(j=>j.date>=depuis&&j.date<=date).map(j=>({
+        date:j.date,
+        repas:j.repas.filter(r=>!repasModifieId||j.date!==date||r.id!==repasModifieId).map(r=>({
+            type:r.type,
+            nom:r.nom,
+            aliments:(r.aliments||[]).map(a=>typeof a==='string'?a:a?.nom).filter(Boolean)
+        }))
+    })).filter(j=>j.repas.length);
+}
+
+function bilanFastFoodNutritionGlow(jours){
+    const dejeuners=jours.filter(j=>j.repas.some(r=>r.type==='dejeuner'&&
+        enseigneFastFoodNutritionGlow.test([r.nom,...r.aliments].join(' ')))).length;
+    return dejeuners>=2
+        ? `Tu as noté ${dejeuners} déjeuners fast-food sur les 7 derniers jours. Pour ton prochain midi, change de menu : prends par exemple un wrap au poulet avec des carottes râpées, ou du riz avec du poulet et des haricots verts.`
+        : '';
+}
+
 function renderHistoriqueNutritionGlow(date=''){
     initialiserGlowDuJour();
     const jours=joursHistoriqueNutritionGlow().filter(j=>!date||j.date===date);
@@ -46435,8 +46459,8 @@ async function validerConsommationV2Glow(bouton){
     const d=JSON.parse(JSON.stringify(window.glowConsommationDraft));d.date=d.date||dateLocaleISO();
     try{
         verifierDateSaisieNutritionGlow(d.date);validerQuantitesConsommationV2Glow(d);bouton.disabled=true;
-        const repasAvant=nutritionJourSaisieGlow(d.date).repas||[];
-        const resultat=await demanderJSONNutritionGlow(`Estime la nutrition de la portion réellement mangée de ce plat : ${JSON.stringify(d)}. Repas déjà consommés le ${d.date} : ${JSON.stringify(repasAvant.filter(r=>r!==trouverRepasSaisieNutritionGlow(d.date,d.repasId)))}. Activité de cette date : ${JSON.stringify(bilanSportJourGlow(d.date))}. Les ingrédients sont les quantités TOTALES utilisées : multiplie par portion/portions. Réponds {"calories":nombre,"proteines":nombre,"conseil":"${d.date===dateLocaleISO()?'conseil doux pour la suite de journée sans compensation ni restriction':'bilan doux de cette journée passée sans conseil à appliquer aujourd’hui ni compensation'}"}. Ne traite pas un plaisir du soir comme un repas incomplet.`,'EMMA analyse ta portion…');
+        const recent=contexteRepasRecentsGlow(d.date,d.repasId);
+        const resultat=await demanderJSONNutritionGlow(`Estime la nutrition de la portion réellement mangée de ce plat : ${JSON.stringify(d)}. Journal des 7 jours jusqu’au ${d.date} : ${JSON.stringify(recent)}. Activité de cette date : ${JSON.stringify(bilanSportJourGlow(d.date))}. Les ingrédients sont les quantités TOTALES utilisées : multiplie par portion/portions. Réponds {"calories":nombre,"proteines":nombre,"conseil":"${d.date===dateLocaleISO()?'conseil direct et concret pour le prochain repas':'bilan concret pour cette date passée'}"}. Objectifs : repas nourrissants et variés qui soutiennent les séances et la progression musculaire. Si le journal et le nouveau plat montrent des déjeuners fast-food répétés, signale la fréquence observée et propose une alternative concrète. Si les données sont insuffisantes, reste factuel. Sans compensation, restriction calorique ni promesse de perte ciblée. Ne traite pas un plaisir du soir comme un repas incomplet.`,'EMMA analyse ta portion…');
         if(!Number.isFinite(resultat.calories)||resultat.calories<0||!Number.isFinite(resultat.proteines)||resultat.proteines<0)throw Error('Analyse invalide. Réessaie.');
         verifierDateSaisieNutritionGlow(d.date);initialiserGlowDuJour();
         const nutrition=nutritionJourSaisieGlow(d.date,true),repas=nutrition.repas||(nutrition.repas=[]);

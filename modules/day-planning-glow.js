@@ -274,16 +274,34 @@ export function mountNutritionAdvice(root, bridge) {
   result.className = 'nutrition-results'
   let request = 0
 
-  async function suggest(type, emoji, label, personal = false) {
+  async function suggest(type, emoji, label, personal = false, clarification = '') {
     const id = ++request
     result.replaceChildren()
     element(result, 'p', 'EMMA cherche des idées…')
     result.scrollIntoView?.({ block: 'nearest' })
     try {
-      const ideas = await bridge.suggest(type, personal)
+      const ideas = await bridge.suggest(type, personal, clarification)
       if (id !== request) return
       result.replaceChildren()
       element(result, 'h3', personal ? 'Ton conseil IA · ' + label : 'Idées pour ' + label.toLowerCase())
+      if (ideas.question) {
+        const form = element(result, 'form', '')
+        const field = element(form, 'label', ideas.question)
+        const answer = element(field, 'textarea', '')
+        answer.required = true
+        answer.maxLength = 1000
+        answer.rows = 2
+        const send = element(form, 'button', 'Voir mon conseil')
+        send.type = 'submit'
+        send.className = 'btn bd'
+        form.onsubmit = event => {
+          event.preventDefault()
+          const value = answer.value.trim()
+          if (value) suggest(type, emoji, label, true, value)
+        }
+        answer.focus()
+        return
+      }
       for (const idea of ideas) {
         const card = recipeDetails(result, idea, '')
         plateIllustration(card, idea)
@@ -365,7 +383,7 @@ export function mountNutritionAdvice(root, bridge) {
   if (idea) plateIllustration(next, idea)
   const details = element(next, 'div', '')
   element(details, 'h3', 'Le mot d’EMMA')
-  element(details, 'p', dailyMealComment(meals))
+  element(details, 'p', bridge.recentFeedback?.() || dailyMealComment(meals))
   if (idea) {
     element(details, 'strong', 'Pour la suite · ' + idea.name)
     if (!meals.some(meal => typeof meal.conseil === 'string' && meal.conseil.trim())) element(details, 'p', idea.reason)
