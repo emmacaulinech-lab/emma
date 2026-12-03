@@ -621,29 +621,24 @@
   const depositsButton=document.createElement('button');
   depositsButton.type='button';
   depositsButton.className='btn bg';
-  depositsButton.textContent='Acompte Planity déjà encaissé par la SAS';
+  depositsButton.textContent='Anciens acomptes SAS';
+  depositsPanel.hidden=true;
   depositsPanel.append(depositsButton);
   panel.before(depositsPanel);
   window.emmaMicroSasDeposits=[];
   const depositReference=()=>emmaMicroOwner.collection('modules').doc('microPlanitySasDeposits');
   window.emmaMicroLoadSasDeposits=async()=>{
     window.emmaMicroSasDeposits=(await depositReference().get()).data()?.entries||[];
+    depositsPanel.hidden=!window.emmaMicroSasDeposits.length;
   };
 
   function openSasDeposits(){
     const deposits=window.emmaMicroSasDeposits;
-    setEditor('Acomptes Planity encaissés par la SAS',`<form>
-      <label>Date à retenir pour la redevance <input name="date" type="date" min="2026-12-01" value="${today()}" required></label>
-      <label>Cliente ou référence Planity <input name="label" maxlength="120" required></label>
-      <label>Montant de l’acompte (€) <input name="amount" type="number" min=".01" step=".01" required></label>
-      <p>Compte uniquement pour la redevance. Saisis le solde encaissé en Micro dans la caisse habituelle.</p>
-      <button class="btn bd">Enregistrer l’acompte</button>
-    </form>
+    setEditor('Anciens acomptes SAS',`<p>Pour les nouvelles lignes, choisis « Encaissé par la SAS » comme mode de règlement dans la Caisse.</p>
     ${deposits.length?`<ul>${deposits.map(row=>`<li>${escape(dlbl(row.date))} · ${escape(row.label)} · ${money(row.amount)}
-      <button type="button" class="btn bg bsm" data-delete-deposit="${escape(row.id)}">Supprimer</button></li>`).join('')}</ul>`:''}`);
-    const form=editor.querySelector('form');
+      <button type="button" class="btn bg bsm" data-delete-deposit="${escape(row.id)}">Supprimer</button></li>`).join('')}</ul>`:'<p>Aucun ancien acompte.</p>'}`);
     const update=async change=>{
-      if(form.querySelector('button').disabled) return;
+      if(editor.querySelector('button:disabled')) return;
       editor.querySelectorAll('button').forEach(button=>button.disabled=true);
       try{
         const reference=depositReference();
@@ -653,6 +648,7 @@
           transaction.set(reference,emmaMicroFirestoreData({entries}));
           return entries;
         });
+        depositsPanel.hidden=!window.emmaMicroSasDeposits.length;
         openSasDeposits();
         modalStatus.textContent='Acomptes mis à jour.';
         renderOngletCompta();
@@ -661,21 +657,6 @@
         modalStatus.textContent=error.message||'La mise à jour a échoué.';
         editor.querySelectorAll('button').forEach(button=>button.disabled=false);
       }
-    };
-    form.onsubmit=event=>{
-      event.preventDefault();
-      const values=new FormData(form);
-      const label=values.get('label').trim();
-      const date=values.get('date');
-      const amount=Math.round(Number(values.get('amount'))*100);
-      if(!label||!Number.isSafeInteger(amount)||amount<=0) return;
-      const id=genId();
-      update(entries=>{
-        if(entries.some(row=>row.date===date&&row.amount===amount&&row.label.toLowerCase()===label.toLowerCase())){
-          throw Error('Cet acompte est déjà enregistré.');
-        }
-        return [{id,date,label,amount},...entries];
-      });
     };
     for(const button of editor.querySelectorAll('[data-delete-deposit]')){
       button.onclick=()=>{
