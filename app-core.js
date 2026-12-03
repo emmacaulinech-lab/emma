@@ -3647,7 +3647,7 @@ function inSem(date, y, m, s, e){
 function caNet(rows){
   let ca=0;
   for(const t of rows){
-    if(t.montant<=0) continue;
+    if(t.montant<=0||(emmaMicroFrame&&t.reglement==='SAS')) continue;
     if(t.typeCaisse==='produit'||t.horsRedevance===true){ca+=t.montant;continue;}
     if(t.praticien==='MARIE'||t.praticien==='GIULIA'){
       const esp=t.reglement==='ESP'?t.montant:0;
@@ -5022,7 +5022,9 @@ function renderRecap(){
       .filter(t=>['CHQ','VIR'].includes(t.reglement))
       .reduce((s,t)=>s+t.montant,0);
 
-    v += ca * PARAMS.tauxSoc - (plan + chqvir);
+    const encaisseSas=emmaMicroFrame?pratRows.filter(t=>t.reglement==='SAS').reduce((s,t)=>s+t.montant,0):0;
+    const espNet=ca * PARAMS.tauxSoc - (plan + chqvir + encaisseSas);
+    v += encaisseSas?Math.max(0,espNet):espNet;
   }
 
   v += DB.caisse
@@ -5147,7 +5149,8 @@ const espEcartTot=espEcartW.at(-1)||0;
         const cap=pr.reduce((s,t)=>s+t.montant,0);
         const planp=pr.filter(t=>t.reglement==='PLANITY').reduce((s,t)=>s+t.montant,0);
         const chqvirp=pr.filter(t=>['CHQ','VIR'].includes(t.reglement)).reduce((s,t)=>s+t.montant,0);
-        v+=Math.max(0,cap*PARAMS.tauxSoc-(planp+chqvirp));
+        const sas=emmaMicroFrame?pr.filter(t=>t.reglement==='SAS').reduce((s,t)=>s+t.montant,0):0;
+        v+=Math.max(0,cap*PARAMS.tauxSoc-(planp+chqvirp+sas));
       }
       v+=DB.caisse.filter(t=>inSem(t.date,y,m,wk.s,wk.e)&&t.praticien===''&&t.reglement==='ESP'&&t.montant>0).reduce((s,t)=>s+t.montant,0);
       return v;
@@ -7936,7 +7939,8 @@ function openSemaine(mois, idx){
       const ca=pr.reduce((s,t)=>s+t.montant,0);
       const plan=pr.filter(t=>t.reglement==='PLANITY').reduce((s,t)=>s+t.montant,0);
       const chqvir=pr.filter(t=>['CHQ','VIR'].includes(t.reglement)).reduce((s,t)=>s+t.montant,0);
-      v+=Math.max(0,ca*PARAMS.tauxSoc-(plan+chqvir));
+      const sas=emmaMicroFrame?pr.filter(t=>t.reglement==='SAS').reduce((s,t)=>s+t.montant,0):0;
+      v+=Math.max(0,ca*PARAMS.tauxSoc-(plan+chqvir+sas));
     }
     v+=caisseW.filter(t=>t.praticien===''&&t.reglement==='ESP').reduce((s,t)=>s+t.montant,0);
     return v;
