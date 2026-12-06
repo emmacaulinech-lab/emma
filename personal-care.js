@@ -10,7 +10,7 @@
   ].map(([name,amount,end],i)=>({id:String(i),name,amount,end:end||''}));
   const envelopes=[['courses','Courses',26],['essence','Essence',15],['chiens','Skyla & Madara',15],
     ['generale','Épargne générale',20],['imprevus','Imprévus perso',12],['plaisir','Plaisir du mois',12]];
-  const fundingEnvelopes=[['fixed','Charges fixes'],...envelopes];
+  const fundingEnvelopes=[['fixed','Charges fixes'],...envelopes,['veto','Épargne Skyla & Madara'],['reserve','Épargne plaisir']];
   const names=Object.fromEntries([...envelopes.map(([id,name])=>[id,name]),['reserve','Épargne plaisir'],['veto','Épargne Skyla & Madara']]);
   const defaults=()=>({fixed:fixedDefaults,weights:Object.fromEntries(envelopes.map(([id,,weight])=>[id,weight])),
     entries:[],products:[],wishes:[],visionMoments:[],visionOrder:{},routines:[],careLog:[],closed:{},paidFixed:{}});
@@ -42,6 +42,35 @@
     return data.fixed.filter(item=>(!item.end||item.end>=period)&&(!item.yearMonth||item.yearMonth===Number(period.slice(5))));
   }
 
+  function automaticFunding(data, period){
+    const receipts=data.entries.filter(item=>item.kind==='income'&&item.date.startsWith(period+'-'));
+    const automatic=receipts.filter(item=>!Array.isArray(item.allocations));
+    const total=sum(automatic);
+    const fixed=Math.max(0,sum(fixedForMonth(data,period))-
+      sum(receipts.flatMap(item=>item.allocations||[]).filter(part=>part.key==='fixed')));
+    const extra=Math.max(0,total-monthsTarget);
+    const base=Math.max(0,Math.min(total,monthsTarget)-fixed);
+    let remaining=base;
+    const targets=[{key:'fixed',amount:Math.min(fixed,monthsTarget,total)},...envelopes.map(([key],index)=>{
+      const amount=index===envelopes.length-1?remaining:Math.floor(base*data.weights[key]/100);
+      remaining-=amount;
+      return {key,amount:amount+(key==='generale'?Math.ceil(extra/2):0)};
+    }),{key:'reserve',amount:Math.floor(extra/2)}];
+    let index=0;
+    return new Map(automatic.map(receipt=>{
+      let available=receipt.amount;
+      const allocations=[];
+      while(available>0&&index<targets.length){
+        const target=targets[index], amount=Math.min(available,target.amount);
+        if(amount>0) allocations.push({key:target.key,amount});
+        available-=amount;
+        target.amount-=amount;
+        if(!target.amount) index++;
+      }
+      return [receipt.id,allocations];
+    }));
+  }
+
   function budget(data, period){
     const items=data.entries.filter(item=>item.date.startsWith(period+'-'));
     const receipts=items.filter(item=>item.kind==='income');
@@ -50,7 +79,7 @@
     const manual=receipts.flatMap(item=>item.allocations||[]);
     const allocation=key=>sum(manual.filter(part=>part.key===key));
     const fixed=sum(fixedForMonth(data,period));
-    const fixedFunded=Math.min(fixed,automatic+allocation('fixed'));
+    const fixedFunded=Math.min(fixed,Math.min(automatic,monthsTarget)+allocation('fixed'));
     const base=Math.max(0,Math.min(automatic,monthsTarget)-Math.max(0,fixed-allocation('fixed')));
     const extra=Math.max(0,automatic-monthsTarget);
     const unallocated=income-automatic-sum(manual);
@@ -64,9 +93,11 @@
     const rollovers=Object.entries(data.closed).filter(([key])=>key<period).map(([,value])=>value);
     const pastMonths=[...new Set(earlier.filter(item=>item.kind==='income').map(item=>item.date.slice(0,7)))];
     const savedSurplus=pastMonths.reduce((n,key)=>n+Math.floor(Math.max(0,sum(earlier.filter(item=>item.kind==='income'&&!Array.isArray(item.allocations)&&item.date.startsWith(key+'-')))-monthsTarget)/2),0);
-    const reserve=savedSurplus+rollovers.reduce((n,item)=>n+item.pleasure,0)-earlier.reduce((n,item)=>n+relation(item,'reserve'),0);
+    const savedAllocations=key=>sum(earlier.filter(item=>item.kind==='income')
+      .flatMap(item=>item.allocations||[]).filter(part=>part.key===key));
+    const reserve=savedAllocations('reserve')+savedSurplus+rollovers.reduce((n,item)=>n+item.pleasure,0)-earlier.reduce((n,item)=>n+relation(item,'reserve'),0);
     const general=rollovers.reduce((n,item)=>n+item.general,0)+amounts.generale+Math.ceil(extra/2);
-    const dogs=rollovers.reduce((n,item)=>n+item.dogs,0)-earlier.reduce((n,item)=>n+relation(item,'veto'),0);
+    const dogs=savedAllocations('veto')+rollovers.reduce((n,item)=>n+item.dogs,0)-earlier.reduce((n,item)=>n+relation(item,'veto'),0);
     return {income,fixed,fixedFunded,unallocated,extra,amounts,reserve,general,dogs,available:Math.max(0,amounts.plaisir)+Math.max(0,reserve)};
   }
 
@@ -220,7 +251,10 @@
     renderToday();
   }
 
+  let selectedEnvelope='';
+
   function renderBudget(){
+    if(selectedEnvelope) return renderEnvelope(selectedEnvelope);
     const funds=budget(state,month);
     const closed=Boolean(state.closed[month]);
     const charges=fixedForMonth(state,month);
@@ -229,11 +263,11 @@
       <div class="care-metrics"><article><span>Versé ce mois</span><strong>${money(funds.income)}</strong></article>
       <article><span>Charges fixes</span><strong>${money(funds.fixed)}</strong><small>${money(funds.fixedFunded)} mis de côté</small></article>
       <article><span>Plaisir disponible</span><strong>${money(funds.available)}</strong><small>${money(Math.max(0,funds.amounts.plaisir))} ce mois + ${money(Math.max(0,funds.reserve))} d’épargne plaisir</small></article></div>
-      ${funds.unallocated>0?`<p>Recettes non réparties · ${money(funds.unallocated)}</p>`:''}
+
       <section class="care-card"><div class="care-heading"><h3>Mes enveloppes</h3>${button('weights','Modifier les %')}</div>
-      <div class="care-envelopes">${envelopes.filter(([key])=>key!=='generale').map(([key,label])=>`<div><span>${label}</span><strong>${money(funds.amounts[key])}</strong></div>`).join('')}</div></section>
+      <div class="care-envelopes">${[...envelopes.filter(([key])=>key!=='generale'),['unallocated','À répartir'],['fixed','Charges fixes']].map(([key,label])=>envelopeButton(key,label,key==='unallocated'?funds.unallocated:key==='fixed'?funds.fixedFunded:funds.amounts[key])).join('')}</div></section>
       <section class="care-card"><h3>Mes épargnes</h3><div class="care-envelopes">
-      ${[['Épargne générale',funds.general],['Épargne Skyla & Madara',funds.dogs],['Épargne plaisir',funds.reserve]].map(([label,amount])=>`<div><span>${label}</span><strong>${money(amount)}</strong></div>`).join('')}</div></section>
+      ${[['generale',funds.general],['veto',funds.dogs],['reserve',funds.reserve]].map(([key,amount])=>envelopeButton(key,names[key],amount)).join('')}</div></section>
       <section class="care-card"><div class="care-heading"><h3>Charges fixes</h3>${button('fixed','Gérer les charges')}</div>
       ${charges.map(item=>`<div class="care-line"><div><strong>${escape(item.name)}</strong><div>${item.amount?money(item.amount):'Montant à renseigner'} · ${escape(item.due||'Date à renseigner')}</div></div>
       <label class="care-check"><input type="checkbox" data-fixed-paid="${escape(item.id)}" ${state.paidFixed?.[month]?.[item.id]?'checked':''}> Payée</label></div>`).join('')||'<p>Aucune charge prévue ce mois-ci.</p>'}
@@ -255,6 +289,39 @@
       };
     }
     main.querySelector('[name=month]').onchange=event=>{if(event.target.value){month=event.target.value;render();}};
+  }
+
+  const envelopeButton=(key,label,amount)=>`<button type="button" data-action="envelope:${key}" style="text-align:left"><span>${escape(label)}</span><strong style="display:block">${money(amount)}</strong></button>`;
+
+  function renderEnvelope(key){
+    const funds=budget(state,month);
+    const closed=Boolean(state.closed[month]);
+    const automatic=automaticFunding(state,month);
+    const label=key==='unallocated'?'À répartir':key==='fixed'?'Charges fixes':names[key];
+    const balance={unallocated:funds.unallocated,fixed:funds.fixedFunded,generale:funds.general,veto:funds.dogs,reserve:funds.reserve}[key]??funds.amounts[key];
+    const lines=state.entries.filter(item=>item.date.startsWith(month+'-')).slice().reverse().flatMap(item=>{
+      const income=item.kind==='income';
+      const parts=income?(item.allocations??automatic.get(item.id)??[]):item.parts||[];
+      const amount=key==='unallocated'&&income?item.amount-sum(parts):sum(parts.filter(part=>part.key===key));
+      return amount>0?[{item,income,amount}]:[];
+    });
+    main.innerHTML=`<section class="care-card">
+      <div class="care-heading"><h3>${escape(label)} · ${money(balance)}</h3>${button('envelope-back','Retour au budget')}</div>
+      <p>${escape(month)}</p>
+      ${key==='fixed'?button('fixed','Gérer les charges prévues'):''}
+      ${lines.map(({item,income,amount})=>`<div class="care-line">
+        <div><strong>${escape(item.name)}</strong><div>${escape(item.date)} · ${income?'Recette':'Dépense'}</div></div>
+        <strong>${income?'+':'−'}${money(amount)}</strong>
+        ${closed?'':button('edit-movement:'+escape(item.id),key==='unallocated'?'Répartir':'Modifier')+
+          (income?(key==='unallocated'?'':button('release-income:'+escape(item.id),'Remettre à répartir')):button('delete-movement:'+escape(item.id),'Supprimer'))}
+      </div>`).join('')||'<p>Aucun mouvement dans cette enveloppe pour ce mois.</p>'}
+      </section>`;
+  }
+
+  function freezeAutomaticFunding(data,period,automatic){
+    for(const entry of data.entries){
+      if(entry.date.startsWith(period+'-')&&automatic.has(entry.id)) entry.allocations=automatic.get(entry.id);
+    }
   }
 
   function incomeAllocations(values,amount){
@@ -297,6 +364,8 @@
 
   function expenseForm(kind,prefill={},wish,editing=null){
     const pleasure=kind==='pleasure', income=kind==='income';
+    const allocated=editing&&income&&selectedEnvelope&&!Array.isArray(editing.allocations)
+      ?automaticFunding(state,editing.date.slice(0,7)).get(editing.id):null;
     const node=form(editing?'Modifier le mouvement':income?'Ajouter un versement':pleasure?'Je me suis fait plaisir':'Ajouter une dépense',
       field('Date','date','date',prefill.date||(iso().startsWith(month)?iso():month+'-01'),'required')+
       field(income?'Libellé':'Achat','name','text',wish?.name||prefill.name||'', 'required maxlength="160"')+
@@ -320,7 +389,13 @@
           const previous=data.entries[index];
           if(editing){
             if(!previous||movementVersion(previous)!==movementVersion(editing)) throw Error('Ce mouvement a changé. Rouvre le budget avant de le modifier.');
-            if(data.closed[previous.date.slice(0,7)]) throw Error('Ce mois est déjà clôturé.');
+            const previousPeriod=previous.date.slice(0,7);
+            if(data.closed[previousPeriod]) throw Error('Ce mois est déjà clôturé.');
+            if(allocated&&allocations){
+              const latest=automaticFunding(data,previousPeriod);
+              if(JSON.stringify(latest.get(previous.id))!==JSON.stringify(allocated)) throw Error('La répartition a changé. Rouvre le mouvement.');
+              freezeAutomaticFunding(data,previousPeriod,latest);
+            }
           }
           const key=values.get('key');
           const funds=pleasure?budget(editing?{...data,entries:data.entries.filter(item=>item.id!==identifier)}:data,period):null;
@@ -353,8 +428,8 @@
         },{id:identifier,data:image});
       });
     if(editing&&income){
-      node.elements.allocationMode.value=Array.isArray(editing.allocations)?'manual':'automatic';
-      for(const part of editing.allocations||[]){
+      node.elements.allocationMode.value=(allocated||Array.isArray(editing.allocations))?'manual':'automatic';
+      for(const part of allocated||editing.allocations||[]){
         const field=node.elements.namedItem('fund-'+part.key);
         if(field) field.value=part.amount/100;
       }
@@ -1118,13 +1193,37 @@
 
   nav.onclick=event=>{
     const section=event.target.dataset.section;
-    if(section==='Mon budget') return open(section,false);
+    if(section==='Mon budget'){selectedEnvelope='';return open(section,false);}
     if(section){active=section;status.textContent='';render();}
   };
   main.onclick=event=>{
     const action=event.target.closest('[data-action]')?.dataset.action;
     if(!action||!state||busy) return;
     const [name,key]=action.split(':');
+    if(name==='envelope'||name==='envelope-back'){
+      selectedEnvelope=name==='envelope'?key:'';
+      renderBudget();
+      main.querySelector('h3')?.scrollIntoView({block:'nearest'});
+      return;
+    }
+    if(name==='release-income'){
+      const envelope=selectedEnvelope;
+      const entry=state.entries.find(item=>item.id===key&&item.kind==='income');
+      if(!entry||!envelope||envelope==='unallocated') return;
+      if(confirm('Remettre cette part dans « À répartir » ?')) return save(data=>{
+        const current=data.entries.find(item=>item.id===key&&item.kind==='income');
+        if(!current||movementVersion(current)!==movementVersion(entry)) throw Error('Ce mouvement a changé. Rouvre le budget.');
+        const period=current.date.slice(0,7);
+        if(data.closed[period]) throw Error('Ce mois est déjà clôturé.');
+        if(!Array.isArray(current.allocations)){
+          const automatic=automaticFunding(data,period);
+          if(!automatic.get(key)?.some(part=>part.key===envelope)) throw Error('Cette part a déjà changé.');
+          freezeAutomaticFunding(data,period,automatic);
+        }
+        current.allocations=current.allocations.filter(part=>part.key!==envelope);
+      });
+      return;
+    }
     if(name==='edit-movement'||name==='delete-movement'){
       const entry=state.entries.find(item=>item.id===key);
       if(!entry) return;
