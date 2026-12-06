@@ -115,6 +115,10 @@ const homeRotation = [
   ]
 ]
 
+// Each group lists its minimum interval, followed by the active minutes for each task.
+const homeTaskTimings = [[[[1,3,3,2],[2,3,1,4],[1,5,2]],[[30,10,5,6],[14,9,10],[7,4,7,5],[30,4,8,15],[14,5,5,2]]],[[[2,3,4,3]],[[14,12,2,12,12],[14,8,5,12],[21,5,6,4]]],[[[1,2,5,3],[3,3,4]],[[7,12,10,6],[14,8,3],[30,3,4,5]]],[[[2,2,5,3]],[[14,12,10],[14,8,8,12],[30,7,5,4]]],[[[2,3,3]],[[7,5,5,10,5],[21,5,3,2]]],[[[3,4,3]],[[14,3,8,6,8],[30,5,5,4]]],[[[3,5,3]],[[21,6,3,10],[30,5,2,6]]],[[[1,2,3]],[[7,6,10,4]]],[[[4,3,4,5]],[[14,5,6,3],[30,4,10,4],[14,4,5,5],[14,7,10,5]]]]
+
+
 const hangLaundryId = 'linge-etendre'
 const laundryCycle = ['Lancer une machine', 'Étendre le linge', 'Plier le linge', 'Ranger le linge']
 const washCycleMinutes = 90
@@ -523,21 +527,24 @@ export function mountPlanningWorkspace(container, bridge) {
   }
 
   function roomCatalog(room, mode) {
-    const source=homeRotation.find(item=>item[0]===room)
-    const groups=source[mode==='deep'?2:1].map(group=>{
+    const roomIndex=homeRotation.findIndex(item=>item[0]===room)
+    const entries=homeRotation[roomIndex].slice(1).flatMap((groups,type)=>groups.flatMap((group,index)=>{
       const [area,...titles]=group.split('|')
-      return {area,tasks:titles.map(title=>({
-        id:JSON.stringify([room,mode,area,title]),title,duration:mode==='deep'?4:3,interval:mode==='deep'?14:7
-      }))}
-    })
-    for(const task of Object.values(state.homeCatalog?.added||{})){
-      if(task.room!==room||task.mode!==mode) continue
-      let group=groups.find(item=>item.area===task.area)
-      if(!group){group={area:task.area,tasks:[]};groups.push(group)}
-      group.tasks.push(task)
+      const [interval,...durations]=homeTaskTimings[roomIndex][type][index]
+      return titles.map((title,i)=>{
+        const originalMode=type?'deep':'light'
+        const id=JSON.stringify([room,originalMode,area,title])
+        return {id,room,mode:originalMode,area,title,duration:durations[i],interval,...state.homeCatalog?.edited?.[id]}
+      })
+    }))
+    entries.push(...Object.values(state.homeCatalog?.added||{}).filter(task=>task.room===room))
+    const groups=new Map()
+    for(const task of entries){
+      if(task.mode!==mode||state.homeCatalog?.removed?.[task.id]) continue
+      if(!groups.has(task.area)) groups.set(task.area,[])
+      groups.get(task.area).push(task)
     }
-    return groups.map(group=>({...group,tasks:group.tasks
-      .filter(task=>!state.homeCatalog?.removed?.[task.id])})).filter(group=>group.tasks.length)
+    return [...groups].map(([area,tasks])=>({area,tasks}))
   }
 
   function prepareHomeRotation() {
@@ -552,7 +559,7 @@ export function mountPlanningWorkspace(container, bridge) {
       const ordinal = Math.floor(Date.parse(day + 'T00:00:00Z') / 86400000)
       const weekday = (ordinal + 4) % 7
       const off = schedule.first == null && (settings.off || weekday === 0)
-      const plan=(off?'repos-v4':'travail-v4')+'-'+(state.homeCatalog?.revision||'initial')
+      const plan=(off?'repos-v5':'travail-v5')+'-'+(state.homeCatalog?.revision||'initial')
       if (settings.homeRotation === plan) continue
       const retained = state.bookings.filter(task=>task.date!==day||!task.homeRotation||task.done||task.reportedFrom)
       if(retained.length!==state.bookings.length){
@@ -611,29 +618,36 @@ export function mountPlanningWorkspace(container, bridge) {
         else catalogRooms.delete(room)
       }
       add(section,'summary',room)
-      const form=add(section,'details','')
-      add(form,'summary','Ajouter une tâche')
-      const area=input(form,'Zone','text')
-      const title=input(form,'Tâche','text')
-      const modeLabel=add(form,'label','Type ')
-      const mode=add(modeLabel,'select','')
-      add(mode,'option','Rangement léger').value='light'
-      add(mode,'option','Nettoyage de fond').value='deep'
-      const duration=input(form,'Durée en minutes','number','5')
-      const interval=input(form,'Intervalle minimum en jours (0 = rotation)','number','0')
-      const feedback=add(form,'p','')
-      feedback.setAttribute('role','status')
-      button(form,'Enregistrer la tâche',()=>{
-        const minutes=Number(duration.value),days=Number(interval.value)
-        if(!area.value.trim()||!title.value.trim()||!Number.isInteger(minutes)||minutes<1||minutes>120||
-          !Number.isInteger(days)||days<0||days>365){
-          feedback.textContent='Renseigne la zone, la tâche, une durée de 1 à 120 minutes et un intervalle de 0 à 365 jours.'
-          return
-        }
-        const id=crypto.randomUUID()
-        update(data=>{(data.added||={})[id]={id,room,area:area.value.trim(),title:title.value.trim(),
-          mode:mode.value,duration:minutes,interval:days}})
-      })
+      const taskForm=(parent,existing,initialMode='light')=>{
+        const form=add(parent,'details','')
+        add(form,'summary',existing?'Modifier':'Ajouter une tâche')
+        const area=input(form,'Zone','text',existing?.area||'')
+        const title=input(form,'Tâche','text',existing?.title||'')
+        const modeLabel=add(form,'label','Jour de planification ')
+        const mode=add(modeLabel,'select','')
+        add(mode,'option','Jour travaillé · léger').value='light'
+        add(mode,'option','Jour off · nettoyage de fond').value='deep'
+        mode.value=existing?.mode||initialMode
+        const duration=input(form,'Durée active en minutes','number',String(existing?.duration||5))
+        const interval=input(form,'Intervalle minimum en jours (0 = rotation)','number',String(existing?.interval??0))
+        const feedback=add(form,'p','')
+        feedback.setAttribute('role','status')
+        button(form,'Enregistrer la tâche',()=>{
+          const minutes=Number(duration.value),days=Number(interval.value)
+          if(!area.value.trim()||!title.value.trim()||!Number.isInteger(minutes)||minutes<1||minutes>120||
+            !Number.isInteger(days)||days<0||days>365){
+            feedback.textContent='Renseigne la zone, la tâche, une durée de 1 à 120 minutes et un intervalle de 0 à 365 jours.'
+            return
+          }
+          const id=existing?.id||crypto.randomUUID()
+          const task={id,room,area:area.value.trim(),title:title.value.trim(),mode:mode.value,duration:minutes,interval:days}
+          update(data=>{
+            if(!existing||data.added?.[id]) (data.added||={})[id]=task
+            else (data.edited||={})[id]=task
+          })
+        })
+      }
+      taskForm(section)
       for(const [mode,label] of [['light','Rangement léger'],['deep','Nettoyage de fond']]){
         add(section,'h4',label)
         for(const group of roomCatalog(room,mode)){
@@ -642,6 +656,7 @@ export function mountPlanningWorkspace(container, bridge) {
           for(const task of group.tasks){
             const row=add(list,'li',task.title+' · '+task.duration+' min · '+
               (mode==='deep'?'Jours off':'Jours travaillés')+(task.interval?' · au moins '+task.interval+' jours entre deux passages':' · en rotation'))
+            taskForm(row,task,mode)
             button(row,'Supprimer',()=>{
               if(!confirm('Retirer « '+task.title+' » du catalogue et du planning à venir ?')) return
               update(data=>{
