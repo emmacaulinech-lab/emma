@@ -5,7 +5,7 @@ function snapshot(state) {
   const data = Object.fromEntries(fields.filter(key => state[key] !== undefined).map(key => [key, state[key]]))
   if (!data.laundry) delete data.laundry
   data.bookings = Object.fromEntries((state.bookings || []).map(task =>
-    [JSON.stringify([task.date, task.id, task.start]), task]))
+    [JSON.stringify(task.homeRotation ? ['maison', task.id] : [task.date, task.id, task.start]), task]))
   return JSON.parse(JSON.stringify(data))
 }
 
