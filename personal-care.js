@@ -107,7 +107,7 @@
     const dogs=savedAllocations('veto')+rollovers.reduce((n,item)=>n+item.dogs,0)-earlier.reduce((n,item)=>n+relation(item,'veto'),0);
     const everyday = envelopes.filter(([key])=>key!=='generale')
       .reduce((total,[key])=>total+amounts[key],0);
-    const totalAvailable=everyday+unallocated+general+dogs+reserve;
+    const totalAvailable=everyday+unallocated;
     return {income,fixed,fixedFunded,unallocated,extra,amounts,reserve,general,dogs,totalAvailable,available:Math.max(0,amounts.plaisir)+Math.max(0,reserve)};
   }
 
@@ -273,7 +273,7 @@
       <div class="care-metrics"><article><span>Versé ce mois</span><strong>${money(funds.income)}</strong></article>
       <article><span>Charges fixes</span><strong>${money(funds.fixed)}</strong><small>${money(funds.fixedFunded)} mis de côté</small></article>
       <article><span>Plaisir disponible</span><strong>${money(funds.available)}</strong><small>${money(Math.max(0,funds.amounts.plaisir))} ce mois + ${money(Math.max(0,funds.reserve))} d’épargne plaisir</small></article>
-      <article><span>Total disponible</span><strong>${money(funds.totalAvailable)}</strong><small>Hors charges fixes</small></article></div>
+      <article><span>Total disponible</span><strong>${money(funds.totalAvailable)}</strong><small>Hors charges fixes et épargnes</small></article></div>
 
       <section class="care-card"><div class="care-heading"><h3>Mes enveloppes</h3>${button('weights','Modifier les %')}</div>
       <div class="care-envelopes">${[...envelopes.filter(([key])=>key!=='generale'),['unallocated','À répartir'],['fixed','Charges fixes']].map(([key,label])=>envelopeButton(key,label,key==='unallocated'?funds.unallocated:key==='fixed'?funds.fixedFunded-sum(paidFixedCharges(state,month)):funds.amounts[key])).join('')}</div></section>
