@@ -1236,6 +1236,18 @@ export function mountPlanningWorkspace(container, bridge) {
       const toggle = button(navigation, label, () => { viewMode = mode; render() })
       toggle.setAttribute('aria-pressed', String(viewMode === mode))
     }
+    const upcomingHome=state.bookings.filter(task=>task.homeRotation&&task.date>=today&&!task.done)
+      .sort((a,b)=>a.date.localeCompare(b.date)||a.start-b.start)
+    if (!rotationReady) add(navigation,'small','Chargement des tâches Maison…')
+    else if (!state.bookings.some(task=>task.date===date&&task.homeRotation&&!task.done)) {
+      const next = upcomingHome.find(task=>task.date!==date)
+      if(next) button(navigation,'Prochain bloc Maison · '+next.date,()=>{
+        date=next.date
+        viewMode='day'
+        render()
+      })
+      else add(navigation,'small','Aucun créneau Maison disponible dans les prochains jours.')
+    }
     if (viewMode === 'week') {
       renderWeek(scrollLeft)
       if (state.calendarKey) void publishCalendar()
