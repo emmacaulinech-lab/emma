@@ -1,4 +1,4 @@
-import { connectPlanningSync } from './day-planning-sync.js'
+import { connectPlanningSync } from './day-planning-sync.js?v=2'
 import { buildMorning, buildEvening } from './day-planning.js?v=26'
 
 const labels = {
@@ -11,6 +11,51 @@ const labels = {
   kitchen: 'Rangement de la cuisine',
   'evening-routine': 'Douche, soins et hydratation',
 }
+
+const homeRotation = [
+  [
+    "Cuisine",
+    "Plan de travail|Ranger ce qui traîne|Laver la planche à découper|Essuyer le plan sous les appareils",
+    "Cuisson et évier|Nettoyer la plaque|Vider la bonde|Nettoyer le bac et le robinet",
+    "Cuisine en profondeur|Essuyer les façades et les poignées|Nettoyer les traces sur la crédence|Essuyer les plinthes sous l’évier"
+  ],
+  [
+    "Salle de bain",
+    "Vasque|Ranger les produits|Nettoyer le bac et le robinet|Laver le miroir",
+    "Douche|Rincer la paroi|Retirer les cheveux de la bonde|Essuyer la robinetterie",
+    "Salle de bain en profondeur|Brosser les joints du bas|Essuyer les façades du meuble|Essuyer les traces de savon sur le mur et les plinthes"
+  ],
+  [
+    "Chambre",
+    "Linge et lit|Mettre les vêtements sales au panier|Ranger les vêtements propres|Refaire le lit",
+    "Surfaces|Dégager les tables de nuit|Faire la poussière de la commode|Ranger le dessus de la coiffeuse",
+    "Chambre en profondeur|Changer les draps et les taies|Aspirer sous le lit|Essuyer les plinthes et les traces près de l’interrupteur"
+  ],
+  [
+    "Salon",
+    "Canapé|Retirer les poils sur les assises|Secouer le plaid de Skyla et Madara|Remettre les coussins",
+    "Surfaces|Ranger la table basse|Essuyer la table|Dépoussiérer les étagères accessibles",
+    "Salon en profondeur|Aspirer sous le canapé et le long des plinthes|Nettoyer les façades du meuble TV|Essuyer les traces près des interrupteurs"
+  ],
+  [
+    "Toilettes",
+    "WC|Brosser la cuvette|Nettoyer la lunette et le rebord|Essuyer la chasse d’eau",
+    "Sol et poubelle|Vider la poubelle|Aspirer autour du pied|Laver le sol",
+    "Toilettes en profondeur|Essuyer le mur autour du WC|Nettoyer les plinthes derrière le WC|Essuyer le couvercle de la poubelle"
+  ],
+  [
+    "Entrée",
+    "Rangement|Ranger les chaussures|Suspendre les vestes|Ranger le dessus du meuble",
+    "Porte et sol|Essuyer la poignée|Essuyer l’interrupteur|Secouer le tapis et aspirer dessous",
+    "Entrée en profondeur|Nettoyer les façades du meuble à chaussures|Effacer les traces sur la porte et le mur|Essuyer les plinthes"
+  ],
+  [
+    "Cuisine",
+    "Vaisselle|Vider le lave-vaisselle|Ranger l’égouttoir|Essuyer le contour de l’évier",
+    "Cuisson|Essuyer les boutons|Retirer les miettes du four|Nettoyer la vitre du four",
+    "Frigo et poubelle|Trier les restes|Essuyer une étagère du frigo|Vider et nettoyer le couvercle de la poubelle"
+  ]
+]
 
 const hangLaundryId = 'linge-etendre'
 const laundryCycle = ['Lancer une machine', 'Étendre le linge', 'Plier le linge', 'Ranger le linge']
@@ -115,8 +160,8 @@ function add(parent, tag, value) {
   return node
 }
 
-import { due, firstSlot, homeTasks, suggestHome } from './day-planning-quiz.js?v=30'
-import { buildCalendar } from './day-planning-calendar.js?v=28'
+import { due, firstSlot, homeTasks } from './day-planning-quiz.js?v=30'
+import { buildCalendar } from './day-planning-calendar.js?v=29'
 import { calendarGroups, calendarRoomGroup } from './calendar-groups.mjs'
 
 function dateOffset(date, days) {
@@ -186,18 +231,13 @@ export function mountPlanningWorkspace(container, bridge) {
   }
   const today = new Date().toLocaleDateString('sv-SE')
   let date = today
-  let quizOpen = false
   let controlsOpen = false
-  let quizReady = false
+  let rotationReady = !bridge.exchangePlanning
   let viewMode = 'day'
   let freeTimeOpen = false
   const openRoomGroups = new Set()
   const openRoutines = new Set()
   let saving = false
-  let proposals = []
-  let proposalTaskCount = 0
-  let proposalDayCount = 0
-  let rankedTasks = []
   let error = ''
   let laundryNotice = ''
   let calendarStatus = ''
@@ -223,12 +263,13 @@ export function mountPlanningWorkspace(container, bridge) {
     exchange: bridge.exchangePlanning,
     isCurrent: bridge.isCurrent,
     cache,
-    receive() { if (quizReady) makeProposals(); render() },
+    receive() { render() },
     status(message) {
       if (!bridge.isCurrent()) return
       const node = container.querySelector('.planning-sync-status')
       if (node) node.textContent = message
       syncMessage = message
+      if (!rotationReady) { rotationReady = true; queueMicrotask(render) }
     },
   }) : null
   let syncMessage = ''
@@ -265,7 +306,7 @@ export function mountPlanningWorkspace(container, bridge) {
     ]
     const blockers = [...data.morning.blocks, ...data.clients, ...data.personal, ...evening.blocks]
     const overlaps = item => blockers.some(block => item.start < block.end && item.end > block.start)
-    const allBookings = state.bookings.filter(item => item.date === day)
+    const allBookings = state.bookings.filter(item => item.date === day && !item.extraHome)
     const displaced = allBookings.filter(item => !item.done && overlaps(item))
     const bookings = allBookings.filter(item => !displaced.includes(item))
     return { ...data, evening, robots, bookings, displaced }
@@ -405,159 +446,93 @@ export function mountPlanningWorkspace(container, bridge) {
       !dayState(day).skip?.includes(task.id) && (!task.repeat || due(task, lastRecurringCompletion(task.id), day))
   }
 
-  function makeProposals() {
-    const missed = missedTaskIds()
-    if (state.pending[hangLaundryId]) missed.add(hangLaundryId)
-    const tasks = planningCandidates([...missed, ...Object.keys(state.pending)])
-      .filter(task => !hasUpcomingBooking(task.id))
-    const priority = id => (rankedTasks.indexOf(id) + 1 || Number.MAX_SAFE_INTEGER)
-    tasks.sort((a, b) => Number(missed.has(b.id)) - Number(missed.has(a.id)) || priority(a.id) - priority(b.id))
-    const anchor = state.quizStart || today
-    const firstDay = anchor < today ? today : anchor
-    const admin = adminSchedule()
-    const days = Array.from({ length: 7 }, (_, index) => dateOffset(firstDay, index))
-      .filter(day => getDay(day).first != null || dayState(day).off)
-      .map(day => {
-        const bounds = available(day, getSchedule(day))
-        bounds.occupied.push(...admin.filter(item => item.date === day && Number.isFinite(item.end)))
-        return { ...bounds, canBook: task => canBookOnDay(task, day) }
-      })
-    proposalTaskCount = tasks.length
-    proposalDayCount = days.length
-    proposals = suggestHome(tasks, days)
-  }
-
   function book(task) {
-    if (!canBookOnDay(task, task.date) || hasUpcomingBooking(task.id)) { makeProposals(); render(); return }
+    if (!canBookOnDay(task, task.date) || hasUpcomingBooking(task.id)) { render(); return }
     state.bookings.push({ ...task, done: false })
     save()
-    makeProposals()
     render()
   }
 
-  function renderQuiz(root) {
-    const wrap = add(root, 'section', '')
-    add(wrap, 'h4', 'Préparer ma journée')
-    if (Array.from({ length: 7 }, (_, index) => dateOffset(date, index)).some(day => !getDay(day).clients.length && !dayState(day).off && dayState(day).workStart == null)) {
-      add(wrap, 'p', 'EMMA cherche des créneaux uniquement les jours où elle connaît tes horaires ou que tu as confirmés comme jours off.')
-      for (const [offset, label] of [[0, 'Jour sélectionné : repos'], [1, 'Lendemain : repos']]) {
-        const day = dateOffset(date, offset)
-        if (day < today || getDay(day).first != null || dayState(day).off) continue
-        button(wrap, label, () => {
-          dayState(day).off = true
-          save()
-          if (quizReady) makeProposals()
-          render()
-        })
-      }
-      button(wrap, 'Importer Planity', () => bridge.importPlanity(date))
-    }
-    const signals = new Map()
-    const settings = dayState(date)
-    const yesterday = dateOffset(date, -1)
-    const eligible = planningCandidates(homeTasks.map(task => task.id)).filter(task =>
-      !state.pending[task.id] && canBookOnDay(task, date) && !hasUpcomingBooking(task.id) &&
-      (lastRecurringCompletion(task.id) || '') < yesterday && !state.days[yesterday]?.skip?.includes(task.id))
-    const offset = eligible.length ? Math.floor(Date.parse(date + 'T12:00:00Z') / 86400000) * 3 % eligible.length : 0
-    const askedYesterday = state.days[yesterday]?.quizAsked || []
-    const ordered = [...eligible.slice(offset), ...eligible.slice(0, offset)]
-      .sort((a,b) => Number(askedYesterday.includes(a.id)) - Number(askedYesterday.includes(b.id)))
-    const seen = settings.quizSeen || []
-    const fresh = ordered.filter(task => !seen.includes(task.id))
-    const questions = []
-    for (const task of fresh) {
-      if (!questions.some(other => other.room === task.room)) questions.push(task)
-      if (questions.length === 3) break
-    }
-    for (const task of fresh) {
-      if (questions.length === 3) break
-      if (!questions.includes(task)) questions.push(task)
-    }
-    const prompts = {
-      draps:'Les draps ou les taies sont-ils à changer ?', vasque:'Comment est le dessus de ta vasque ?',
-      douche:'La douche a-t-elle besoin d’un nettoyage complet ?', baignoire:'La baignoire a-t-elle besoin d’être nettoyée ?',
-      chambre:'Y a-t-il des vêtements à ranger dans la chambre ?', 'sol-chambre':'Le sol de la chambre a-t-il besoin d’être nettoyé ?',
-      poussiere:'Vois-tu de la poussière sur les meubles de la chambre ?', 'entretien-chambre':'Le dessous du lit ou le panier des chiens a-t-il besoin d’un nettoyage ?',
-      coiffeuse:'Ta coiffeuse ou tes accessoires ont-ils besoin d’être rangés ?', 'surfaces-cuisine':'Y a-t-il des traces sur les poignées ou les façades de la cuisine ?',
-      'lave-vaisselle':'Le lave-vaisselle est-il à vider ?', four:'L’intérieur du four est-il à nettoyer ?',
-      frigo:'Y a-t-il des étagères du frigo à nettoyer ?', canape:'Y a-t-il des poils de chien à retirer du canapé ?',
-      'surfaces-salon':'La table ou les étagères du salon sont-elles encombrées ?', 'sol-salon':'Le sol du salon a-t-il besoin d’être lavé ?',
-      entree:'Y a-t-il des chaussures ou des vestes à ranger dans l’entrée ?', 'sol-entree':'Vois-tu des traces au sol dans l’entrée ?',
-      retouches:'Le miroir ou la vitre de douche ont-ils des traces ?'
-    }
-    for (const task of questions) {
-      const label = add(wrap, 'label', (prompts[task.id] || task.title + ' aujourd’hui ?') + ' ')
-      const select = document.createElement('select')
-      const options = task.id === 'vasque' ? [['', 'Choisir'], ['yes', 'Encombré'], ['traces', 'Encombré avec des traces'], ['no', 'En ordre']] :
-        [['', 'Choisir'], ['yes', 'À faire'], ['no', 'Ça peut attendre']]
-      for (const [value, name] of options) add(select, 'option', name).value = value
-      if (typeof state.pending[task.id] === 'string') select.value = state.pending[task.id]
-      label.append(select)
-      signals.set(task.id, select)
-    }
-    const details = add(wrap, 'details', '')
-    add(details, 'summary', 'Tu as remarqué autre chose ?')
-    const checks = []
-    for (const task of planningCandidates(homeTasks.map(task => task.id))) {
-      if (signals.has(task.id) || !canBookOnDay(task, date)) continue
-      checks.push([task, input(details, task.room + ' · ' + task.title, 'checkbox')])
-    }
-    add(wrap, 'p', 'Indique ce qui est à faire, puis choisis un créneau proposé.')
-    function keepAnswers() {
-      settings.quizAsked = [...new Set([...(settings.quizAsked || []), ...signals.keys()])]
-      for (const [id, select] of signals) {
-        if (select.value === 'no') {
-          delete state.pending[id]
-          const settings = dayState(date)
-          settings.skip = [...new Set([...(settings.skip || []), id])]
-        } else if (select.value) state.pending[id] = select.value
-      }
-      for (const [task, checkbox] of checks) if (checkbox.checked) state.pending[task.id] ||= true
-    }
-    if (eligible.length > questions.length) button(wrap, 'Autres questions', () => {
-      keepAnswers()
-      const asked = [...new Set([...seen, ...signals.keys()])]
-      settings.quizSeen = ordered.some(task => !asked.includes(task.id) && !state.pending[task.id] && !settings.skip?.includes(task.id))
-        ? asked : [...signals.keys()]
-      save()
-      if (quizReady) makeProposals()
-      render()
-    })
-    const view = button(wrap, 'Voir les créneaux', async () => {
-      view.disabled = true
-      keepAnswers()
-      quizReady = true
-      state.quizStart = date
-      save()
-      const selectedDay = date
-      makeProposals()
-      render()
-      if (bridge.prioritize && Object.keys(state.pending).length > 1) {
-        try {
-          const order = await bridge.prioritize(Object.keys(state.pending).map(taskFor).filter(Boolean)
-            .map(task => ({ id: task.id, name: task.title, lastDone: state.completed[task.id] || null })))
-          if (date === selectedDay && quizOpen && quizReady && order.length) {
-            rankedTasks = order
-            makeProposals()
-            render()
-          }
-        } catch {
-          // Local scheduling already supplied usable proposals.
-        }
-      }
-    })
-    if (!quizReady) return
-    if (!proposalTaskCount) add(wrap, 'p', 'Aucune tâche à placer. Choisis « À faire » ou coche une tâche dans « Tu as remarqué autre chose ? ».')
-    else if (!proposalDayCount) add(wrap, 'p', 'Tes tâches sont retenues. Confirme au moins un jour off ou importe Planity pour voir les créneaux.')
-    else if (proposals.length === 0) add(wrap, 'p', 'Les jours renseignés n’ont plus assez de temps libre. Tes tâches seront reproposées.')
+  function homeSlot(day, duration, admin = adminSchedule()) {
+    const schedule = getSchedule(day)
+    const bounds = available(day, schedule)
+    const occupied = [...bounds.occupied, ...admin.filter(item => item.date === day && Number.isFinite(item.end))]
+    const weekday = new Date(day + 'T12:00:00').getDay()
+    const earliest = schedule.first == null && !schedule.settings.off && weekday !== 0 ? 1170 : bounds.start
+    return firstSlot(occupied, Math.max(bounds.start, earliest), bounds.end, duration)
+  }
 
-    for (const item of proposals) {
-      const detail = add(wrap, 'details', '')
-      tint(detail, item)
-      add(detail, 'summary', item.date + ' · ' + interval(item) + ' · ' + item.room)
-      add(detail, 'p', item.title + (item.detail ? ' · ' + item.detail : ''))
-      button(detail, 'Ajouter au planning', () => book(item))
+  function prepareHomeRotation() {
+    if (!rotationReady) return
+    const admin = adminSchedule()
+    let changed = false
+    const start = date > dateOffset(today, 13) ? date : today
+    for (let i = 0; i < 14; i++) {
+      const day = dateOffset(start, i)
+      const settings = dayState(day)
+      if (settings.homeRotation) continue
+      const ordinal = Math.floor(Date.parse(day + 'T00:00:00Z') / 86400000)
+      const [room, first, second, deep] = homeRotation[(ordinal + 3) % 7]
+      const groups = Math.floor((ordinal + 3) / 7) % 2 ? [first, deep] : [first, second]
+      const tasks = groups.flatMap(group => {
+        const [area, ...titles]=group.split('|')
+        return titles.map((title,index)=>({area,title,duration:group===deep?5:index===0?4:3}))
+      })
+      let count = tasks.length
+      let slot
+      while (count && !(slot=homeSlot(day,tasks.slice(0,count).reduce((sum,task)=>sum+task.duration,0),admin))) count--
+      if (!slot) continue
+      let cursor = slot.start
+      tasks.slice(0,count).forEach((task,index)=>{
+        state.bookings.push({...task,id:'maison-'+day+'-'+index,date:day,room,start:cursor,
+          end:cursor+task.duration,homeRotation:true,done:false})
+        cursor+=task.duration
+      })
+      settings.homeRotation = true
+      changed = true
     }
+    if (changed) save()
+  }
+
+  function renderHomeReport(parent, task) {
+    if (!task.date || task.done || !task.room || task.room === 'Perso') return
+    const menu = add(parent, 'details', '')
+    add(menu, 'summary', 'Reporter')
+    const destination = input(menu, 'Jour du report', 'date', dateOffset(task.date >= today ? task.date : today, 1))
+    destination.min = today
+    const status = add(menu, 'p', '')
+    status.setAttribute('role','status')
+    button(menu, 'Reporter cette tâche', () => {
+      const day = destination.value
+      if (!day || day < today || day === task.date) {
+        status.textContent = 'Choisis un autre jour à partir d’aujourd’hui.'
+        return
+      }
+      const slot = homeSlot(day, task.end-task.start)
+      if (!slot) { status.textContent = 'Pas de créneau libre ce jour-là.'; return }
+      Object.assign(task, slot, { date:day, reportedFrom:task.date })
+      save()
+      render()
+    })
+  }
+
+  function renderHomeExtras(parent, room, day, start) {
+    for (const item of state.bookings.filter(row=>row.extraHome&&row.date===day&&row.room===room)) {
+      add(parent, 'p', item.title + ' ✓').className = 'day-workspace-done'
+    }
+    if (day > today) return
+    const form = add(parent, 'details', '')
+    add(form, 'summary', 'Ajouter une tâche faite en plus')
+    const title = input(form, 'Tâche réalisée', 'text')
+    title.maxLength = 140
+    button(form, 'Enregistrer comme faite', () => {
+      if (!title.value.trim()) { title.focus(); return }
+      const now = new Date()
+      state.bookings.push({id:crypto.randomUUID(),date:day,room,title:title.value.trim(),
+        start,end:start,done:true,extraHome:true,completedAt:day+'T'+clock(now.getHours()*60+now.getMinutes())})
+      save()
+      render()
+    })
   }
 
   function renderAppointmentForm(root) {
@@ -584,7 +559,6 @@ export function mountPlanningWorkspace(container, bridge) {
           arriveeMaison: arrival.value || null,
           duree: minutes(end.value) - minutes(start.value),
         })
-        if (quizReady) makeProposals()
         render()
       } catch (failure) {
         status.textContent = failure.message || 'Le rendez-vous n’a pas pu être enregistré. Réessaie.'
@@ -613,17 +587,17 @@ export function mountPlanningWorkspace(container, bridge) {
       const house = bookings.filter(item => item.room && item.room !== 'Perso' &&
         !fixedBlocks.some(block => item.start < block.end && item.end > block.start))
       const personalTasks = bookings.filter(item => !item.room || item.room === 'Perso')
-      const roomBlocks = groupRoomBlocks([...fixedBlocks, ...house]).filter(block => block.room)
       const houseBlocks = []
-      for (const block of roomBlocks) {
-        const lastBlock = houseBlocks.at(-1)
-        if (lastBlock && block.start < lastBlock.end) {
-          lastBlock.end = Math.max(lastBlock.end, block.end)
-          lastBlock.title = 'Maison'
-          lastBlock.calendarGroup = 'maison'
-          continue
+      for (const task of [...house].sort((a,b)=>a.start-b.start)) {
+        let block=houseBlocks.at(-1)
+        if (!block || block.title!==task.room || task.start!==block.end) {
+          block={start:task.start,end:task.end,title:task.room,calendarGroup:calendarRoomGroup(task.room),checklist:[],reminders:[]}
+          houseBlocks.push(block)
         }
-        houseBlocks.push({ start: block.start, end: block.end, title: block.room, calendarGroup: calendarRoomGroup(block.room) })
+        block.end=task.end
+        const title=(task.area?task.area+' · ':'')+task.title
+        block.checklist.push((task.done?'✓ ':'• ')+title)
+        if(!task.done) block.reminders.push({offset:task.start-block.start,title:task.room+' · '+title})
       }
       const blocks = [...fixedBlocks, ...personalTasks, ...houseBlocks]
       blocks.forEach((block, index) => events.push({
@@ -784,7 +758,7 @@ export function mountPlanningWorkspace(container, bridge) {
     return blocks.flatMap((block, index) => {
       const room = roomOf(block)
       const tasks = tasksByRoom.get(room)
-      if (!tasks || tasks.length < 2) return [block]
+      if (!tasks || (tasks.length < 2 && !block.homeRotation)) return [block]
       if (tasks[0] !== block) return []
 
       // The card stays at the first visit. Only extend it across consecutive
@@ -1006,7 +980,13 @@ export function mountPlanningWorkspace(container, bridge) {
       }
       const list = add(detail, 'div', '')
       list.className = 'day-workspace-room-tasks'
-      for (const task of block.roomTasks) renderScheduleBlock(list, task, day, settings, weekly, false, true)
+      let area
+      for (const task of block.roomTasks) {
+        if (task.area && task.area !== area) add(list, 'h4', task.area)
+        area = task.area
+        renderScheduleBlock(list, task, day, settings, weekly, false, true)
+      }
+      renderHomeExtras(list,block.room,day,block.start)
       return
     }
     if (proposed) {
@@ -1073,7 +1053,9 @@ export function mountPlanningWorkspace(container, bridge) {
     } else if (block.room) {
       if (block.sport && day === today && !block.done) button(detail, 'Ouvrir la séance de sport', () => bridge.openSport(block.sport))
       if ((!weekly && !nested) || block.detail) add(detail, 'p', weekly || nested ? block.detail : block.title + (block.detail ? ' · ' + block.detail : ''))
-      if (!block.done) addAppleReminder(detail, block.title, day, block.start)
+      if (!block.done) addAppleReminder(detail, (block.area?block.room+' · '+block.area+' · ':'')+block.title, day, block.start)
+      renderHomeReport(detail, block)
+      if(!nested&&block.date&&block.room!=='Perso') renderHomeExtras(detail,block.room,day,block.start)
       if (!block.done) button(detail, 'Fait', () => {
         if (block.done) return
         block.done = true
@@ -1092,7 +1074,6 @@ export function mountPlanningWorkspace(container, bridge) {
           if (startsWash) scheduleHangLaundry(now)
         }
         save()
-        if (quizReady) makeProposals()
         render()
       })
     } else if (['kitchen', 'evening-routine', 'robot'].includes(block.type)) {
@@ -1203,7 +1184,6 @@ export function mountPlanningWorkspace(container, bridge) {
   }
 
   function renderWeek(scrollLeft) {
-    makeProposals()
     const selected = new Date(date + 'T12:00:00')
     const monday = dateOffset(date, -((selected.getDay() + 6) % 7))
     const shortDate = day => new Date(day + 'T12:00:00').toLocaleDateString('fr-FR', {
@@ -1226,26 +1206,22 @@ export function mountPlanningWorkspace(container, bridge) {
       const column = add(grid, 'section', '')
       column.className = 'day-workspace-week-day'
       if (day === today) column.dataset.today = ''
-      const heading = button(column, shortDate(day), () => { date = day; viewMode = 'day'; quizReady = false; render() })
+      const heading = button(column, shortDate(day), () => { date = day; viewMode = 'day'; render() })
       if (day === today) heading.setAttribute('aria-current', 'date')
-      const candidates = proposals.filter(item => item.date === day)
       if (clients.length) add(column, 'small', clients.length + ' RDV Planity')
       else if (settings.off) add(column, 'small', 'Repos')
       else if (first == null && day >= today) {
         add(column, 'small', 'Journée à renseigner')
         button(column, 'Confirmer repos', () => { settings.off = true; save(); render() })
       }
-      const items = [
-        ...scheduleBlocks(schedule).map(item => ({ item, proposed: false })),
-        ...candidates.map(item => ({ item, proposed: true })),
-      ].sort((a, b) => a.item.start - b.item.start)
-      for (const { item, proposed } of items) renderScheduleBlock(column, item, day, settings, true, proposed)
+      for (const item of scheduleBlocks(schedule)) renderScheduleBlock(column, item, day, settings, true)
       if (displaced.length) add(column, 'small', displaced.length + ' bloc(s) à replacer')
     }
     grid.scrollLeft = scrollLeft
   }
 
   function render() {
+    prepareHomeRotation()
     const { morning, evening, clients, personal, robots, bookings, displaced, settings } = getSchedule(date)
     const scrollLeft = container.querySelector('.day-workspace-week')?.scrollLeft || 0
     container.replaceChildren()
@@ -1266,8 +1242,8 @@ export function mountPlanningWorkspace(container, bridge) {
       return
     }
     const picker = input(navigation, 'Date', 'date', date)
-    picker.onchange = () => { if (picker.value) { date = picker.value; quizReady = false; render() } }
-    button(navigation, 'Aujourd’hui', () => { date = today; quizReady = false; render() })
+    picker.onchange = () => { if (picker.value) { date = picker.value; render() } }
+    button(navigation, 'Aujourd’hui', () => { date = today; render() })
     const controls = document.createElement('details')
     controls.className = 'day-workspace-controls'
     controls.open = controlsOpen
@@ -1339,21 +1315,18 @@ export function mountPlanningWorkspace(container, bridge) {
         choice.setAttribute('aria-pressed', String(settings.dinnerChoice === value))
       }
     }
-    if (displaced.length) add(notices, 'p', 'À replacer · ' + displaced.map(item => item.title).join(' · '))
+    if (displaced.length) {
+      add(notices, 'h4', 'À replacer')
+      for (const task of displaced) {
+        add(notices,'p',task.title)
+        renderHomeReport(notices,task)
+      }
+    }
     if (evening.conflictsWithBedtime) {
       add(notices, 'p', 'Ta soirée empiète sur le coucher conseillé. Avec les blocs actuels, tu peux te coucher à ' + clock(evening.earliestBedtime) + '.')
     }
     if (error) add(notices, 'p', error)
     renderAppointmentForm(controls)
-    const quizButton = button(navigation, quizOpen ? 'Fermer le quiz Maison' : 'Préparer ma journée', () => {
-      quizOpen = !quizOpen
-      controlsOpen = quizOpen
-      if (quizOpen && quizReady) makeProposals()
-      render()
-      if (quizOpen) container.querySelector('#emma-day-options')?.scrollIntoView?.({ block: 'nearest' })
-    })
-    if (!quizOpen) quizButton.dataset.openQuiz = ''
-    if (quizOpen) renderQuiz(controls)
     if (date === today) {
       const free = button(navigation, freeTimeOpen ? 'Fermer les suggestions' : 'J’ai du temps', () => {
         freeTimeOpen = !freeTimeOpen
@@ -1381,7 +1354,7 @@ export function mountPlanningWorkspace(container, bridge) {
   render()
   void sync?.flush(true)
   return {
-    refresh() { if (quizReady) makeProposals(); render(); void sync?.flush() },
+    refresh() { render(); void sync?.flush() },
     sync() { void sync?.flush(true); if (state.calendarKey) void publishCalendar() },
   }
 }
