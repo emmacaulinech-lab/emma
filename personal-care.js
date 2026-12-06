@@ -8,11 +8,13 @@
     ['Assurance voiture',15095],['SFR téléphone',1895],['SFR box',2399],['HBO',1099],
     ['Mutuelle',0],['Prévoyance',0]
   ].map(([name,amount,end],i)=>({id:String(i),name,amount,end:end||''}));
-  const envelopes=[['courses','Courses',26],['essence','Essence',15],['chiens','Skyla & Madara',15],
+  const legacyEnvelopes=[['courses','Courses',26],['essence','Essence',15],['chiens','Skyla & Madara',15],
     ['generale','Épargne générale',20],['imprevus','Imprévus perso',12],['plaisir','Plaisir du mois',12]];
+  const envelopes=[...legacyEnvelopes,['sante','Santé',0]];
+  const monthlyCaps={essence:20000,chiens:20000,sante:8000};
   const fundingEnvelopes=[['fixed','Charges fixes'],...envelopes,['veto','Épargne Skyla & Madara'],['reserve','Épargne plaisir']];
   const names=Object.fromEntries([...envelopes.map(([id,name])=>[id,name]),['reserve','Épargne plaisir'],['veto','Épargne Skyla & Madara']]);
-  const defaults=()=>({fixed:fixedDefaults,weights:Object.fromEntries(envelopes.map(([id,,weight])=>[id,weight])),
+  const defaults=()=>({fixed:fixedDefaults,weights:Object.fromEntries(legacyEnvelopes.map(([id,,weight])=>[id,weight])),
     entries:[],products:[],wishes:[],visionMoments:[],visionOrder:{},routines:[],careLog:[],closed:{},paidFixed:{}});
   const iso=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
   const money=value=>new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format(value/100);
@@ -55,8 +57,8 @@
     const extra=Math.max(0,total-monthsTarget);
     const base=Math.max(0,Math.min(total,monthsTarget)-fixed);
     let remaining=base;
-    const targets=[{key:'fixed',amount:Math.min(fixed,monthsTarget,total)},...envelopes.map(([key],index)=>{
-      const amount=index===envelopes.length-1?remaining:Math.floor(base*data.weights[key]/100);
+    const targets=[{key:'fixed',amount:Math.min(fixed,monthsTarget,total)},...legacyEnvelopes.map(([key],index)=>{
+      const amount=index===legacyEnvelopes.length-1?remaining:Math.floor(base*data.weights[key]/100);
       remaining-=amount;
       return {key,amount:amount+(key==='generale'?Math.ceil(extra/2):0)};
     }),{key:'reserve',amount:Math.floor(extra/2)}];
@@ -88,11 +90,12 @@
     const extra=Math.max(0,automatic-monthsTarget);
     const unallocated=income-automatic-sum(manual);
     let unassigned=base;
-    const amounts=Object.fromEntries(envelopes.map(([key],index)=>{
+    const amounts=Object.fromEntries(legacyEnvelopes.map(([key],index)=>{
       const amount=index===envelopes.length-1?unassigned:Math.floor(base*data.weights[key]/100);
       unassigned-=amount;
       return [key,amount+allocation(key)-items.reduce((n,item)=>n+relation(item,key),0)];
     }));
+    amounts.sante=allocation('sante')-items.reduce((n,item)=>n+relation(item,'sante'),0);
     const earlier=data.entries.filter(item=>item.date.slice(0,7)<=period);
     const rollovers=Object.entries(data.closed).filter(([key])=>key<period).map(([,value])=>value);
     const pastMonths=[...new Set(earlier.filter(item=>item.kind==='income').map(item=>item.date.slice(0,7)))];
@@ -333,6 +336,54 @@
     }
   }
 
+  function budgetWeights(data){
+    if(data.budgetWeights) return data.budgetWeights;
+    const scaled=legacyEnvelopes.map(([key,,weight])=>({key,exact:.93*(data.weights[key]??weight)}));
+    const weights=Object.fromEntries(scaled.map(({key,exact})=>[key,Math.floor(exact)]));
+    let remaining=93-Object.values(weights).reduce((sum,value)=>sum+value,0);
+    for(const {key} of scaled.sort((a,b)=>(b.exact%1)-(a.exact%1))){
+      if(remaining--<=0) break;
+      weights[key]++;
+    }
+    return {...weights,sante:7};
+  }
+
+  function splitReceipt(data,period,amount,fixed,editingId){
+    let remaining=amount-fixed;
+    const weights=budgetWeights(data);
+    const automatic=automaticFunding(data,period);
+    const funded=data.entries.filter(row=>row.kind==='income'&&row.id!==editingId&&row.date.startsWith(period+'-'))
+      .flatMap(row=>row.allocations??automatic.get(row.id)??[]);
+    const parts=fixed?[{key:'fixed',amount:fixed}]:[];
+    let eligible=envelopes.map(([key])=>({
+      key,weight:weights[key]||0, room:monthlyCaps[key]==null?Infinity:
+        Math.max(0,monthlyCaps[key]-sum(funded.filter(part=>part.key===key)))
+    })).filter(row=>row.weight>0&&row.room>0);
+    while(remaining>0&&eligible.length){
+      const totalWeight=eligible.reduce((total,row)=>total+row.weight,0);
+      const full=eligible.filter(row=>remaining*row.weight>=row.room*totalWeight);
+      if(full.length){
+        for(const row of full){
+          parts.push({key:row.key,amount:row.room});
+          remaining-=row.room;
+        }
+        eligible=eligible.filter(row=>!full.includes(row));
+        continue;
+      }
+      const shares=eligible.map(row=>{
+        const weighted=remaining*row.weight;
+        return {key:row.key,amount:Math.floor(weighted/totalWeight),remainder:weighted%totalWeight};
+      }).sort((a,b)=>b.remainder-a.remainder);
+      const spare=remaining-sum(shares);
+      shares.forEach((row,index)=>{
+        const amount=row.amount+(index<spare?1:0);
+        if(amount) parts.push({key:row.key,amount});
+      });
+      break;
+    }
+    return parts;
+  }
+
   function incomeAllocations(values,amount){
     if(values.get('allocationMode')!=='manual') return null;
     const allocations=fundingEnvelopes.map(([key])=>({key,amount:cents(values.get('fund-'+key))}));
@@ -344,10 +395,11 @@
 
   function incomeFundingFields(){
     return `<label>Répartition<select name="allocationMode">
-      <option value="manual">Choisir mes enveloppes</option>
       <option value="automatic">Répartir automatiquement selon mon budget</option>
+      <option value="manual">Choisir mes enveloppes</option>
     </select></label>
-    <div data-income-funding>${fundingEnvelopes.map(([key,label])=>
+    ${field('Charges fixes (€)','fund-fixed','number','0','min="0" step=".01"')}
+    <div data-income-funding>${fundingEnvelopes.filter(([key])=>key!=='fixed').map(([key,label])=>
       field(label+' (€)','fund-'+key,'number','','min="0" step=".01"')).join('')}
       <p data-income-remaining aria-live="polite"></p>
     </div>`;
@@ -371,21 +423,47 @@
     return JSON.stringify([entry.date,entry.name,entry.amount,entry.kind,pairs(entry.parts),pairs(entry.allocations)]);
   }
 
+  const expenseEnvelopeChoices=['courses','essence','chiens','veto','imprevus','plaisir','sante'].map(key=>[key,names[key]]);
+  function showExpenseBalances(node,editing){
+    const select=node.elements.key;
+    const second=node.elements.second;
+    const date=node.elements.date;
+    const labelOptions=[...select.options,...(second?.options||[])].filter(option=>option.value)
+      .map(option=>({option,label:option.textContent}));
+    function update(){
+      const period=date.value.slice(0,7);
+      if(!/^\d{4}-\d{2}$/.test(period)) return;
+      const funds=budget(state,period);
+      const editedParts=editing?.date.startsWith(period+'-')?(editing.parts||[]):[];
+      const restored=key=>sum(editedParts.filter(part=>part.key===key));
+      const balances={...funds.amounts,veto:funds.dogs,reserve:funds.reserve};
+      balances.mix=Math.max(0,balances.plaisir+restored('plaisir'))+Math.max(0,balances.reserve+restored('reserve'));
+      for(const {option,label} of labelOptions){
+        const key=option.value;
+        option.textContent=label+' · '+money((balances[key]||0)+restored(key));
+      }
+    }
+    date.addEventListener('change',update);
+    update();
+  }
+
   function expenseForm(kind,prefill={},wish,editing=null){
     const pleasure=kind==='pleasure', income=kind==='income';
-    const allocated=editing&&income&&selectedEnvelope&&!Array.isArray(editing.allocations)
+    const allocated=editing&&income&&!Array.isArray(editing.allocations)
       ?automaticFunding(state,editing.date.slice(0,7)).get(editing.id):null;
     const node=form(editing?'Modifier le mouvement':income?'Ajouter un versement':pleasure?'Je me suis fait plaisir':'Ajouter une dépense',
       field('Date','date','date',prefill.date||(iso().startsWith(month)?iso():month+'-01'),'required')+
       field(income?'Libellé':'Achat','name','text',wish?.name||prefill.name||'', 'required maxlength="160"')+
       field('Montant (€)','amount','number',wish?(wish.amount?wish.amount/100:''):(prefill.amount||''),'min=".01" step=".01" required')+
-      (income?incomeFundingFields():`<label>Enveloppe<select name="key">${options(pleasure?[['plaisir',names.plaisir],['reserve',names.reserve],['mix','Combiner les deux']]:[['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>`)+
-      (!income&&!pleasure?`<details><summary>Répartir sur deux enveloppes</summary><label>Deuxième enveloppe<select name="second"><option value="">Aucune</option>${options([['courses',names.courses],['essence',names.essence],['chiens',names.chiens],['veto',names.veto],['imprevus',names.imprevus],['plaisir',names.plaisir]])}</select></label>${field('Montant sur la deuxième enveloppe (€)','secondAmount','number','','min=".01" step=".01"')}</details>`:'')+
+      (income?incomeFundingFields():`<label>Enveloppe<select name="key">${options(pleasure?[['plaisir',names.plaisir],['reserve',names.reserve],['mix','Combiner les deux']]:expenseEnvelopeChoices)}</select></label>`)+
+      (!income&&!pleasure?`<details><summary>Répartir sur deux enveloppes</summary><label>Deuxième enveloppe<select name="second"><option value="">Aucune</option>${options(expenseEnvelopeChoices)}</select></label>${field('Montant sur la deuxième enveloppe (€)','secondAmount','number','','min=".01" step=".01"')}</details>`:'')+
       (pleasure&&!editing?photoField+productLinkField('Lien d’achat',wish?.link||'')+'<label class="care-check"><input name="product" type="checkbox"> Ajouter aussi à Mes produits</label>':''),
       async values=>{
         const date=values.get('date'), period=date.slice(0,7), amount=cents(values.get('amount')), name=values.get('name').trim();
         if(!name||!Number.isSafeInteger(amount)||amount<=0) throw Error('Vérifie le libellé et le montant.');
-        const allocations=income?incomeAllocations(values,amount):null;
+        let allocations=income?incomeAllocations(values,amount):null;
+        const fixed=income?cents(values.get('fund-fixed')):0;
+        if(!Number.isSafeInteger(fixed)||fixed<0||fixed>amount) throw Error('Vérifie le montant réservé aux charges fixes.');
         const identifier=editing?.id||id();
         const image=pleasure&&!editing?await miniPhoto(values.get('photo'),true):'';
         const photo=image?identifier:wish?.photo||'';
@@ -400,12 +478,13 @@
             if(!previous||movementVersion(previous)!==movementVersion(editing)) throw Error('Ce mouvement a changé. Rouvre le budget avant de le modifier.');
             const previousPeriod=previous.date.slice(0,7);
             if(data.closed[previousPeriod]) throw Error('Ce mois est déjà clôturé.');
-            if(allocated&&allocations){
+            if(allocated){
               const latest=automaticFunding(data,previousPeriod);
               if(JSON.stringify(latest.get(previous.id))!==JSON.stringify(allocated)) throw Error('La répartition a changé. Rouvre le mouvement.');
               freezeAutomaticFunding(data,previousPeriod,latest);
             }
           }
+          if(income&&!allocations) allocations=splitReceipt(data,period,amount,fixed,editing?.id);
           const key=values.get('key');
           const funds=pleasure?budget(editing?{...data,entries:data.entries.filter(item=>item.id!==identifier)}:data,period):null;
           let parts=income?[]:[{key,amount}];
@@ -450,6 +529,7 @@
       node.querySelector('details').open=true;
     }
     if(income) bindIncomeFunding(node);
+    else showExpenseBalances(node,editing);
     if(pleasure&&!editing) bindProductLink(node,wish?.imageUrl);
     const select=main.querySelector('[name=key]');
     if(select&&(wish||prefill.key)) select.value=wish?'mix':prefill.key;
@@ -460,7 +540,7 @@
       if(month>=iso().slice(0,7)||data.closed[month]) throw Error('Ce mois ne peut pas être clôturé.');
       const funds=budget(data,month);
       if(funds.fixedFunded<funds.fixed) throw Error('Les charges fixes de ce mois restent à couvrir.');
-      const unused=Math.max(0,['courses','essence','imprevus','plaisir'].reduce((n,key)=>n+funds.amounts[key],0));
+      const unused=Math.max(0,['courses','essence','imprevus','plaisir','sante'].reduce((n,key)=>n+funds.amounts[key],0));
       const pleasure=Math.floor(unused/2);
       data.closed[month]={dogs:Math.max(0,funds.amounts.chiens),pleasure,general:unused-pleasure+funds.amounts.generale+Math.ceil(funds.extra/2)};
     }));
@@ -963,7 +1043,7 @@
       status.textContent='Lecture du ticket…';
       try{
         const result=await vision(await miniPhoto(values.get('photo')),
-          'Lis ce ticket et renvoie {name,date,amount,key}, nom du magasin, date YYYY-MM-DD, total en euros, enveloppe parmi courses, essence, chiens, imprevus, plaisir. Laisse vides les champs illisibles. Ne devine pas.');
+          'Lis ce ticket et renvoie {name,date,amount,key}, nom du magasin, date YYYY-MM-DD, total en euros, enveloppe parmi courses, essence, chiens, imprevus, plaisir, sante. Laisse vides les champs illisibles. Ne devine pas.');
         expenseForm('expense',{name:String(result.name||''),date:/^\d{4}-\d{2}-\d{2}$/.test(result.date)?result.date:iso(),amount:Number(result.amount)||'',key:result.key});
       }finally{status.textContent='';}
     });
@@ -1161,11 +1241,11 @@
   }
 
   function weightsForm(){
-    form('Répartition du budget',envelopes.map(([key,label])=>field(label+' (%)',key,'number',state.weights[key],'min="0" max="100" step="1" required')).join(''),
+    form('Répartition du budget',envelopes.map(([key,label])=>field(label+' (%)',key,'number',budgetWeights(state)[key],'min="0" max="100" step="1" required')).join(''),
       values=>save(data=>{
         const weights=Object.fromEntries(envelopes.map(([key])=>[key,Number(values.get(key))]));
         if(Object.values(weights).reduce((a,b)=>a+b,0)!==100) throw Error('Le total doit faire 100 %.');
-        data.weights=weights;
+        data.budgetWeights=weights;
       }));
   }
 
