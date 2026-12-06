@@ -23,7 +23,9 @@ const homeRotation = [
     [
       "Meubles et murs|Essuyer les poignées et façades|Enlever les traces sur la crédence|Nettoyer les plinthes sous l’évier",
       "Appareils|Essuyer la machine à café, le Cookeo et l’Airfryer|Nettoyer la vitre du four",
-      "Frigo et poubelle|Trier les restes|Essuyer une étagère du frigo|Vider et nettoyer le couvercle de la poubelle"
+      "Frigo et poubelle|Trier les restes|Essuyer une étagère du frigo|Vider et nettoyer le couvercle de la poubelle",
+      "Hotte|Essuyer le dessus et la façade de la hotte|Dégraisser le dessous autour des filtres|Retirer et laver les filtres lavables de la hotte",
+      "Murs et interrupteurs|Essuyer les éclaboussures autour de la plaque|Enlever les traces sur le mur près de la poubelle|Essuyer les interrupteurs"
     ]
   ],
   [
@@ -33,7 +35,8 @@ const homeRotation = [
     ],
     [
       "Douche et baignoire|Nettoyer la paroi et le bac|Retirer les cheveux de la bonde|Brosser les joints du bas|Nettoyer la baignoire",
-      "Meuble et sol|Essuyer poignées et façades|Nettoyer les traces de savon sur le mur|Laver le sol et les plinthes"
+      "Meuble et sol|Essuyer poignées et façades|Nettoyer les traces de savon sur le mur|Laver le sol et les plinthes",
+      "Murs et porte|Essuyer les traces de savon près de la vasque|Nettoyer les éclaboussures autour de la douche|Essuyer les traces de doigts sur la porte"
     ]
   ],
   [
@@ -44,7 +47,8 @@ const homeRotation = [
     ],
     [
       "Lit et sol|Changer les draps et les taies|Aspirer sous le lit|Essuyer les plinthes",
-      "Surfaces|Dépoussiérer les tables de nuit et la commode|Essuyer les traces près de l’interrupteur"
+      "Surfaces|Dépoussiérer les tables de nuit et la commode|Essuyer les traces près de l’interrupteur",
+      "Murs et portes|Essuyer les traces autour de l’interrupteur|Nettoyer les marques près de la poignée|Essuyer les traces visibles derrière la tête de lit"
     ]
   ],
   [
@@ -54,7 +58,8 @@ const homeRotation = [
     ],
     [
       "Canapé et sol|Dépoiler les assises et les coussins|Aspirer sous le canapé et le long des plinthes",
-      "Meubles, vitres et murs|Dépoussiérer les étagères|Essuyer les façades du meuble TV|Nettoyer les traces sur la baie vitrée et près des interrupteurs"
+      "Meubles, vitres et murs|Dépoussiérer les étagères|Essuyer les façades du meuble TV|Nettoyer les traces sur la baie vitrée et près des interrupteurs",
+      "Murs|Enlever les traces derrière le canapé|Essuyer les marques près de la baie vitrée|Nettoyer les traces autour des interrupteurs"
     ]
   ],
   [
@@ -63,7 +68,8 @@ const homeRotation = [
       "WC|Essuyer la lunette et la chasse|Vider la petite poubelle"
     ],
     [
-      "WC et sol|Brosser la cuvette|Nettoyer le rebord et le pied du WC|Laver le sol et les plinthes|Essuyer le mur autour de la cuvette"
+      "WC et sol|Brosser la cuvette|Nettoyer le rebord et le pied du WC|Laver le sol et les plinthes|Essuyer le mur autour de la cuvette",
+      "Murs et porte|Essuyer les éclaboussures derrière les WC|Essuyer les traces près de la poignée|Nettoyer l’interrupteur"
     ]
   ],
   [
@@ -72,7 +78,8 @@ const homeRotation = [
       "Entrée et îlot|Ranger les chaussures et les vestes|Dégager l’îlot de l’entrée"
     ],
     [
-      "Porte, meuble et sol|Essuyer la poignée et l’interrupteur|Nettoyer les façades du meuble à chaussures|Secouer le tapis et aspirer dessous|Essuyer les traces sur le mur et les plinthes"
+      "Porte, meuble et sol|Essuyer la poignée et l’interrupteur|Nettoyer les façades du meuble à chaussures|Secouer le tapis et aspirer dessous|Essuyer les traces sur le mur et les plinthes",
+      "Murs et portes|Enlever les traces à hauteur des chaussures|Essuyer le mur près des patères|Nettoyer les traces de doigts autour de la poignée"
     ]
   ],
   [
@@ -81,7 +88,8 @@ const homeRotation = [
       "Rangement|Ranger les vêtements à leur place|Dégager le sol"
     ],
     [
-      "Meubles et sol|Dépoussiérer une étagère|Essuyer les poignées|Aspirer et nettoyer les plinthes"
+      "Meubles et sol|Dépoussiérer une étagère|Essuyer les poignées|Aspirer et nettoyer les plinthes",
+      "Murs et placards|Essuyer les marques près des portes de placard|Nettoyer l’interrupteur|Enlever les traces sur le mur près du sol"
     ]
   ],
   [
@@ -91,6 +99,18 @@ const homeRotation = [
     ],
     [
       "Gamelles et couchage|Laver les gamelles et leur support|Aspirer autour des couchages|Mettre le plaid à laver"
+    ]
+  ],
+  [
+    "Buanderie",
+    [
+      "Produits et linge|Trier les flacons vides selon le bon bac|Ranger la lessive et les pinces|Ranger le linge propre et remettre le linge sale au panier"
+    ],
+    [
+      "Machine à laver|Retirer les résidus du joint du hublot|Rincer et essuyer le bac à lessive|Essuyer la vitre et la poignée du hublot",
+      "Entretien de la machine|Essuyer le dessus et le bandeau de commande|Vérifier et nettoyer le filtre de vidange selon la notice|Lancer le programme d’entretien du tambour",
+      "Rangement et étagères|Trier les flacons et cartons vides|Essuyer les coulures de lessive sur l’étagère|Regrouper les produits entamés",
+      "Sol et murs|Aspirer les peluches autour de la machine|Laver le sol et essuyer les plinthes|Nettoyer les traces sur le mur près du panier"
     ]
   ]
 ]
@@ -512,7 +532,7 @@ export function mountPlanningWorkspace(container, bridge) {
       const ordinal = Math.floor(Date.parse(day + 'T00:00:00Z') / 86400000)
       const weekday = (ordinal + 4) % 7
       const off = schedule.first == null && (settings.off || weekday === 0)
-      const plan = off ? 'repos-v2' : 'travail-v2'
+      const plan = off ? 'repos-v3' : 'travail-v3'
       if (settings.homeRotation === plan) continue
       const retained = state.bookings.filter(task=>task.date!==day||!task.homeRotation||task.done||task.reportedFrom)
       if(retained.length!==state.bookings.length){
@@ -525,7 +545,7 @@ export function mountPlanningWorkspace(container, bridge) {
       for(let index=0;index<roomCount;index++){
         const [room,light,deep] = homeRotation[(rotationIndex+index)%homeRotation.length]
         const choices = off ? deep : light
-        const [area,...titles] = choices[Math.floor(ordinal/7)%choices.length].split('|')
+        const [area,...titles] = choices[Math.floor(ordinal/(off?21:7))%choices.length].split('|')
         const tasks=titles.filter(title=>!state.bookings.some(task=>task.date===day&&task.room===room&&task.title===title))
         const duration=off?4:3
         let count=tasks.length
