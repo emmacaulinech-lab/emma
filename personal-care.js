@@ -42,6 +42,10 @@
     return data.fixed.filter(item=>(!item.end||item.end>=period)&&(!item.yearMonth||item.yearMonth===Number(period.slice(5))));
   }
 
+  function paidFixedCharges(data,period){
+    return fixedForMonth(data,period).filter(item=>data.paidFixed?.[period]?.[item.id]&&item.amount>0);
+  }
+
   function automaticFunding(data, period){
     const receipts=data.entries.filter(item=>item.kind==='income'&&item.date.startsWith(period+'-'));
     const automatic=receipts.filter(item=>!Array.isArray(item.allocations));
@@ -265,7 +269,7 @@
       <article><span>Plaisir disponible</span><strong>${money(funds.available)}</strong><small>${money(Math.max(0,funds.amounts.plaisir))} ce mois + ${money(Math.max(0,funds.reserve))} d’épargne plaisir</small></article></div>
 
       <section class="care-card"><div class="care-heading"><h3>Mes enveloppes</h3>${button('weights','Modifier les %')}</div>
-      <div class="care-envelopes">${[...envelopes.filter(([key])=>key!=='generale'),['unallocated','À répartir'],['fixed','Charges fixes']].map(([key,label])=>envelopeButton(key,label,key==='unallocated'?funds.unallocated:key==='fixed'?funds.fixedFunded:funds.amounts[key])).join('')}</div></section>
+      <div class="care-envelopes">${[...envelopes.filter(([key])=>key!=='generale'),['unallocated','À répartir'],['fixed','Charges fixes']].map(([key,label])=>envelopeButton(key,label,key==='unallocated'?funds.unallocated:key==='fixed'?funds.fixedFunded-sum(paidFixedCharges(state,month)):funds.amounts[key])).join('')}</div></section>
       <section class="care-card"><h3>Mes épargnes</h3><div class="care-envelopes">
       ${[['generale',funds.general],['veto',funds.dogs],['reserve',funds.reserve]].map(([key,amount])=>envelopeButton(key,names[key],amount)).join('')}</div></section>
       <section class="care-card"><div class="care-heading"><h3>Charges fixes</h3>${button('fixed','Gérer les charges')}</div>
@@ -298,7 +302,8 @@
     const closed=Boolean(state.closed[month]);
     const automatic=automaticFunding(state,month);
     const label=key==='unallocated'?'À répartir':key==='fixed'?'Charges fixes':names[key];
-    const balance={unallocated:funds.unallocated,fixed:funds.fixedFunded,generale:funds.general,veto:funds.dogs,reserve:funds.reserve}[key]??funds.amounts[key];
+    const paid=key==='fixed'?paidFixedCharges(state,month):[];
+    const balance={unallocated:funds.unallocated,fixed:funds.fixedFunded-sum(paid),generale:funds.general,veto:funds.dogs,reserve:funds.reserve}[key]??funds.amounts[key];
     const lines=state.entries.filter(item=>item.date.startsWith(month+'-')).slice().reverse().flatMap(item=>{
       const income=item.kind==='income';
       const parts=income?(item.allocations??automatic.get(item.id)??[]):item.parts||[];
@@ -309,12 +314,16 @@
       <div class="care-heading"><h3>${escape(label)} · ${money(balance)}</h3>${button('envelope-back','Retour au budget')}</div>
       <p>${escape(month)}</p>
       ${key==='fixed'?button('fixed','Gérer les charges prévues'):''}
+      ${paid.map(item=>`<div class="care-line">
+        <div><strong>${escape(item.name)}</strong><div>Charge fixe payée</div></div>
+        <strong>−${money(item.amount)}</strong>
+      </div>`).join('')}
       ${lines.map(({item,income,amount})=>`<div class="care-line">
         <div><strong>${escape(item.name)}</strong><div>${escape(item.date)} · ${income?'Recette':'Dépense'}</div></div>
         <strong>${income?'+':'−'}${money(amount)}</strong>
         ${closed?'':button('edit-movement:'+escape(item.id),key==='unallocated'?'Répartir':'Modifier')+
           (income?(key==='unallocated'?'':button('release-income:'+escape(item.id),'Remettre à répartir')):button('delete-movement:'+escape(item.id),'Supprimer'))}
-      </div>`).join('')||'<p>Aucun mouvement dans cette enveloppe pour ce mois.</p>'}
+      </div>`).join('')||(paid.length?'':'<p>Aucun mouvement dans cette enveloppe pour ce mois.</p>')}
       </section>`;
   }
 
