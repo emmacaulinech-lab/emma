@@ -171,13 +171,47 @@
     }
   }
 
+  function canReturnAdminInvoice(data,invoice){
+    return invoice?.kind==='admin'&&!(Number(invoice.paid)||0)&&
+      !data.receipts.some(receipt=>receipt.invoice===invoice.number)&&
+      !(data.bank||[]).some(row=>row.microInvoice?.number===invoice.number);
+  }
+
+  function returnAdminInvoiceToDraft(data,number,draftId){
+    const invoice=data.invoices.find(item=>item.number===number);
+    if(!canReturnAdminInvoice(data,invoice)) throw Error('Cette facture a un règlement ou n’est plus disponible.');
+    if(data.draft) throw Error('Un brouillon administratif existe déjà.');
+    const {number:archivedNumber,total,period,paid,...draft}=invoice;
+    data.draft={...draft,id:draftId};
+    data.entries=data.entries.map(entry=>{
+      if(entry.invoice!==number) return entry;
+      const {invoice:removed,...pending}=entry;
+      return pending;
+    });
+    data.invoices=data.invoices.filter(item=>item.number!==number);
+    (data.withdrawnInvoices||=[]).push({...invoice,withdrawnAt:new Date().toISOString()});
+  }
+
+  function confirmReturnAdminInvoice(number){
+    const invoice=current.invoices.find(item=>item.number===number);
+    if(!canReturnAdminInvoice(current,invoice)) return;
+    setEditor('Remettre la facture en brouillon',`<p><strong>${escape(number)}</strong> · ${money(invoice.total)}</p>
+      <p>Confirme que la facture n’a ni été envoyée ni encaissée. Ses saisies seront disponibles dans le brouillon et le numéro sera conservé dans l’historique.</p>
+      <button class="btn bd" type="button" data-confirm-return>Confirmer la remise en brouillon</button>`);
+    editor.querySelector('[data-confirm-return]').onclick=()=>{
+      const draftId=crypto.randomUUID();
+      return save(data=>returnAdminInvoiceToDraft(data,number,draftId));
+    };
+  }
+
   function render(){
     const pending=current.entries.filter(entry=>!entry.invoice);
     const dateLabel=value=>new Date(value+'T12:00:00').toLocaleDateString('fr-FR');
     const invoices=current.invoices.map(invoice=>`<div class="micro-billing-item">
-      <strong>${escape(invoice.customer||invoice.number)}</strong> · ${money(invoice.total)}
+      <strong>${escape(invoice.number)}</strong> · ${escape(invoice.customer||'')} · ${money(invoice.total)}
       <span class="micro-billing-tag is-issued">${invoice.paid===invoice.total?'Payée':'Reste '+money(invoice.total-(invoice.paid||0))}</span>
-      <button class="btn bg bsm" data-print="${escape(invoice.number)}">Voir</button></div>`).join('');
+      <button class="btn bg bsm" data-print="${escape(invoice.number)}">Voir</button>
+      ${canReturnAdminInvoice(current,invoice)&&!current.draft?`<button class="btn bg bsm" data-return-invoice="${escape(invoice.number)}">Remettre en brouillon</button>`:''}</div>`).join('');
     const receipts=current.receipts.map(receipt=>`<div class="micro-billing-item">${escape(dateLabel(receipt.date))} · ${escape(receipt.activity)} · <strong>${money(receipt.amount)}</strong></div>`).join('');
     const rows=current.entries.map(entry=>{
       const service=prices[entry.type];
@@ -1087,6 +1121,7 @@
     if(button.dataset.edit) openEntry(current.entries.find(entry=>entry.id===button.dataset.edit));
     if(button.hasAttribute('data-draft')) openDraft();
     if(button.hasAttribute('data-rent')) openDraft('rent');
+    if(button.dataset.returnInvoice) confirmReturnAdminInvoice(button.dataset.returnInvoice);
     if(button.dataset.print) previewInvoice(current.invoices.find(invoice=>invoice.number===button.dataset.print));
   };
 
