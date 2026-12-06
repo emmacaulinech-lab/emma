@@ -23,6 +23,11 @@ export function buildCalendar(events, generatedAt = new Date()) {
     }
     lines.push('SUMMARY:' + escape(event.title))
     if (event.calendarGroup) lines.push('X-EMMA-GROUP:' + escape(event.calendarGroup))
+    if(event.checklist?.length) lines.push('DESCRIPTION:'+escape(event.checklist.join('\n')))
+    for(const reminder of event.reminders||[]){
+      lines.push('BEGIN:VALARM','ACTION:DISPLAY','TRIGGER:PT'+reminder.offset+'M',
+        'DESCRIPTION:'+escape(reminder.title),'END:VALARM')
+    }
     lines.push('END:VEVENT')
   }
   lines.push('END:VCALENDAR')
