@@ -15,45 +15,83 @@ const labels = {
 const homeRotation = [
   [
     "Cuisine",
-    "Plan de travail|Ranger ce qui traîne|Laver la planche à découper|Essuyer le plan sous les appareils",
-    "Cuisson et évier|Nettoyer la plaque|Vider la bonde|Nettoyer le bac et le robinet",
-    "Cuisine en profondeur|Essuyer les façades et les poignées|Nettoyer les traces sur la crédence|Essuyer les plinthes sous l’évier"
+    [
+      "Plan de travail|Ranger ce qui traîne|Laver la planche à découper|Essuyer le plan",
+      "Cuisson et évier|Essuyer la plaque|Vider la bonde|Nettoyer le bac et le robinet",
+      "Vaisselle|Vider le lave-vaisselle|Ranger l’égouttoir"
+    ],
+    [
+      "Meubles et murs|Essuyer les poignées et façades|Enlever les traces sur la crédence|Nettoyer les plinthes sous l’évier",
+      "Appareils|Essuyer la machine à café, le Cookeo et l’Airfryer|Nettoyer la vitre du four",
+      "Frigo et poubelle|Trier les restes|Essuyer une étagère du frigo|Vider et nettoyer le couvercle de la poubelle"
+    ]
   ],
   [
     "Salle de bain",
-    "Vasque|Ranger les produits|Nettoyer le bac et le robinet|Laver le miroir",
-    "Douche|Rincer la paroi|Retirer les cheveux de la bonde|Essuyer la robinetterie",
-    "Salle de bain en profondeur|Brosser les joints du bas|Essuyer les façades du meuble|Essuyer les traces de savon sur le mur et les plinthes"
+    [
+      "Vasque|Ranger les produits|Essuyer la vasque et le robinet|Effacer les traces sur le miroir"
+    ],
+    [
+      "Douche et baignoire|Nettoyer la paroi et le bac|Retirer les cheveux de la bonde|Brosser les joints du bas|Nettoyer la baignoire",
+      "Meuble et sol|Essuyer poignées et façades|Nettoyer les traces de savon sur le mur|Laver le sol et les plinthes"
+    ]
   ],
   [
     "Chambre",
-    "Linge et lit|Mettre les vêtements sales au panier|Ranger les vêtements propres|Refaire le lit",
-    "Surfaces|Dégager les tables de nuit|Faire la poussière de la commode|Ranger le dessus de la coiffeuse",
-    "Chambre en profondeur|Changer les draps et les taies|Aspirer sous le lit|Essuyer les plinthes et les traces près de l’interrupteur"
+    [
+      "Lit et vêtements|Mettre le linge sale au panier|Ranger les vêtements propres|Refaire le lit",
+      "Surfaces|Dégager les tables de nuit|Ranger le dessus de la coiffeuse"
+    ],
+    [
+      "Lit et sol|Changer les draps et les taies|Aspirer sous le lit|Essuyer les plinthes",
+      "Surfaces|Dépoussiérer les tables de nuit et la commode|Essuyer les traces près de l’interrupteur"
+    ]
   ],
   [
     "Salon",
-    "Canapé|Retirer les poils sur les assises|Secouer le plaid de Skyla et Madara|Remettre les coussins",
-    "Surfaces|Ranger la table basse|Essuyer la table|Dépoussiérer les étagères accessibles",
-    "Salon en profondeur|Aspirer sous le canapé et le long des plinthes|Nettoyer les façades du meuble TV|Essuyer les traces près des interrupteurs"
+    [
+      "Canapé et table|Remettre les coussins|Retirer les poils visibles sur le canapé|Débarrasser la table basse"
+    ],
+    [
+      "Canapé et sol|Dépoiler les assises et les coussins|Aspirer sous le canapé et le long des plinthes",
+      "Meubles, vitres et murs|Dépoussiérer les étagères|Essuyer les façades du meuble TV|Nettoyer les traces sur la baie vitrée et près des interrupteurs"
+    ]
   ],
   [
     "Toilettes",
-    "WC|Brosser la cuvette|Nettoyer la lunette et le rebord|Essuyer la chasse d’eau",
-    "Sol et poubelle|Vider la poubelle|Aspirer autour du pied|Laver le sol",
-    "Toilettes en profondeur|Essuyer le mur autour du WC|Nettoyer les plinthes derrière le WC|Essuyer le couvercle de la poubelle"
+    [
+      "WC|Essuyer la lunette et la chasse|Vider la petite poubelle"
+    ],
+    [
+      "WC et sol|Brosser la cuvette|Nettoyer le rebord et le pied du WC|Laver le sol et les plinthes|Essuyer le mur autour de la cuvette"
+    ]
   ],
   [
     "Entrée",
-    "Rangement|Ranger les chaussures|Suspendre les vestes|Ranger le dessus du meuble",
-    "Porte et sol|Essuyer la poignée|Essuyer l’interrupteur|Secouer le tapis et aspirer dessous",
-    "Entrée en profondeur|Nettoyer les façades du meuble à chaussures|Effacer les traces sur la porte et le mur|Essuyer les plinthes"
+    [
+      "Entrée et îlot|Ranger les chaussures et les vestes|Dégager l’îlot de l’entrée"
+    ],
+    [
+      "Porte, meuble et sol|Essuyer la poignée et l’interrupteur|Nettoyer les façades du meuble à chaussures|Secouer le tapis et aspirer dessous|Essuyer les traces sur le mur et les plinthes"
+    ]
   ],
   [
-    "Cuisine",
-    "Vaisselle|Vider le lave-vaisselle|Ranger l’égouttoir|Essuyer le contour de l’évier",
-    "Cuisson|Essuyer les boutons|Retirer les miettes du four|Nettoyer la vitre du four",
-    "Frigo et poubelle|Trier les restes|Essuyer une étagère du frigo|Vider et nettoyer le couvercle de la poubelle"
+    "Dressing",
+    [
+      "Rangement|Ranger les vêtements à leur place|Dégager le sol"
+    ],
+    [
+      "Meubles et sol|Dépoussiérer une étagère|Essuyer les poignées|Aspirer et nettoyer les plinthes"
+    ]
+  ],
+  [
+    "Chiens",
+    [
+      "Coin de Skyla et Madara|Rincer les gamelles|Secouer leur plaid"
+    ],
+    [
+      "Gamelles et couchage|Laver les gamelles et leur support|Aspirer autour des couchages|Mettre le plaid à laver"
+    ]
   ]
 ]
 
@@ -470,28 +508,61 @@ export function mountPlanningWorkspace(container, bridge) {
     for (let i = 0; i < 14; i++) {
       const day = dateOffset(start, i)
       const settings = dayState(day)
-      if (settings.homeRotation) continue
+      const schedule = getSchedule(day)
       const ordinal = Math.floor(Date.parse(day + 'T00:00:00Z') / 86400000)
-      const [room, first, second, deep] = homeRotation[(ordinal + 3) % 7]
-      const groups = Math.floor((ordinal + 3) / 7) % 2 ? [first, deep] : [first, second]
-      const tasks = groups.flatMap(group => {
-        const [area, ...titles]=group.split('|')
-        return titles.map((title,index)=>({area,title,duration:group===deep?5:index===0?4:3}))
-      })
-      let count = tasks.length
-      let slot
-      while (count && !(slot=homeSlot(day,tasks.slice(0,count).reduce((sum,task)=>sum+task.duration,0),admin))) count--
-      if (!slot) continue
-      let cursor = slot.start
-      tasks.slice(0,count).forEach((task,index)=>{
-        state.bookings.push({...task,id:'maison-'+day+'-'+index,date:day,room,start:cursor,
-          end:cursor+task.duration,homeRotation:true,done:false})
-        cursor+=task.duration
-      })
-      settings.homeRotation = true
-      changed = true
+      const weekday = (ordinal + 4) % 7
+      const off = schedule.first == null && (settings.off || weekday === 0)
+      const plan = off ? 'repos-v2' : 'travail-v2'
+      if (settings.homeRotation === plan) continue
+      const retained = state.bookings.filter(task=>task.date!==day||!task.homeRotation||task.done||task.reportedFrom)
+      if(retained.length!==state.bookings.length){
+        state.bookings=retained
+        changed=true
+      }
+      const rotationIndex = off ? Math.floor(ordinal / 7)*3 + weekday : ordinal
+      const roomCount = off ? 3 : 1
+      let planned = false
+      for(let index=0;index<roomCount;index++){
+        const [room,light,deep] = homeRotation[(rotationIndex+index)%homeRotation.length]
+        const choices = off ? deep : light
+        const [area,...titles] = choices[Math.floor(ordinal/7)%choices.length].split('|')
+        const tasks=titles.filter(title=>!state.bookings.some(task=>task.date===day&&task.room===room&&task.title===title))
+        const duration=off?4:3
+        let count=tasks.length
+        let slot
+        while(count&&!(slot=homeSlot(day,count*duration,admin))) count--
+        if(!slot) continue
+        tasks.slice(0,count).forEach((title,index)=>{
+          const start=slot.start+index*duration
+          state.bookings.push({id:'maison-v2-'+day+'-'+plan+'-'+room+'-'+index,date:day,room,area,title,
+            duration,start,end:start+duration,homeRotation:true,done:false})
+        })
+        planned=true
+      }
+      if(planned){
+        settings.homeRotation=plan
+        changed=true
+      }
     }
-    if (changed) save()
+    if(changed) save()
+  }
+
+  function showHomeCatalog(parent) {
+    const catalog=add(parent,'details','')
+    add(catalog,'summary','Toutes les tâches Maison')
+    for(const [room,light,deep] of homeRotation){
+      const section=add(catalog,'details','')
+      add(section,'summary',room)
+      for(const [label,groups] of [['Rangement léger',light],['Nettoyage de fond',deep]]){
+        add(section,'h4',label)
+        for(const group of groups){
+          const [area,...titles]=group.split('|')
+          add(section,'strong',area)
+          const list=add(section,'ul','')
+          for(const title of titles) add(list,'li',title)
+        }
+      }
+    }
   }
 
   function renderHomeReport(parent, task) {
@@ -1249,6 +1320,7 @@ export function mountPlanningWorkspace(container, bridge) {
     home.disabled=!nextHome
     if (!rotationReady) add(navigation,'small','Chargement des tâches Maison…')
     else if (!nextHome) add(navigation,'small','Aucun créneau Maison disponible dans les prochains jours.')
+    showHomeCatalog(container)
     if (viewMode === 'week') {
       renderWeek(scrollLeft)
       if (state.calendarKey) void publishCalendar()
