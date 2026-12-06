@@ -1,4 +1,4 @@
-const fields = ['days', 'pending', 'completed', 'laundry', 'quizStart']
+const fields = ['days', 'pending', 'completed', 'laundry', 'quizStart', 'homeCatalog']
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 function snapshot(state) {
