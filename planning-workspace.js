@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const homeModule = import('./modules/day-planning-home.js?v=41');
+  const homeModule = import('./modules/day-planning-home.js?v=44');
   const glowModule = import('./modules/day-planning-glow.js?v=36');
   syncAgendaVersJournal = async function (rows = agendaData, day = document.getElementById('agenda-date')?.value || new Date().toLocaleDateString('sv-SE', {timeZone:'Europe/Paris'})) {
     const account = userRef;
