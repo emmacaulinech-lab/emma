@@ -598,6 +598,13 @@ export function mountPlanningWorkspace(container, bridge) {
     if(changed) save()
   }
 
+  function extraHomeTaskAlreadyPlanned(bookings,day,room,task) {
+    const title=value=>String(value||'').trim().toLocaleLowerCase('fr')
+    return bookings.some(row=>row.date===day&&(row.catalogId===task.id||
+      (row.room===room&&title(row.title)===title(task.title)&&
+        (!row.area||row.area===task.area))))
+  }
+
   function renderExtraHomeBlock(parent,day) {
     const panel=add(parent,'details','')
     panel.open=true
@@ -609,17 +616,20 @@ export function mountPlanningWorkspace(container, bridge) {
     const status=add(panel,'p','')
     status.setAttribute('role','status')
     let choices=[]
+    const alreadyPlanned=task=>extraHomeTaskAlreadyPlanned(state.bookings,day,room.value,task)
     const selected=()=>choices.filter(row=>row.check.checked).map(row=>row.task)
     const updateDuration=()=>{
       const duration=selected().reduce((sum,task)=>sum+task.duration,0)
-      status.textContent=duration?'Durée du bloc · '+duration+' min':'Choisis les tâches à prévoir.'
+      status.textContent=!choices.length?'Toutes les tâches de cette pièce sont déjà prévues ou faites ce jour-là.':duration?'Durée du bloc · '+duration+' min':'Choisis les tâches à prévoir.'
     }
     const showRoom=()=>{
       list.replaceChildren()
       const groups=new Map()
       for(const group of [...roomCatalog(room.value,'light'),...roomCatalog(room.value,'deep')]){
+        const tasks=group.tasks.filter(task=>!alreadyPlanned(task))
+        if(!tasks.length) continue
         if(!groups.has(group.area)) groups.set(group.area,[])
-        groups.get(group.area).push(...group.tasks)
+        groups.get(group.area).push(...tasks)
       }
       choices=[]
       for(const [area,tasks] of groups){
@@ -638,19 +648,14 @@ export function mountPlanningWorkspace(container, bridge) {
     button(panel,'Placer le bloc dans un créneau libre',()=>{
       const tasks=selected()
       if(!tasks.length) return
-      const ids=new Set(tasks.map(task=>task.id))
-      const matches=row=>ids.has(row.catalogId)||tasks.some(task=>
-        row.room===room.value&&row.area===task.area&&row.title===task.title)
-      if(state.bookings.some(row=>row.date===day&&matches(row)&&(!row.homeRotation||row.extraBlock||row.done||row.reportedFrom))){
-        status.textContent='Une tâche sélectionnée existe déjà pour ce jour. Décoche-la pour continuer.'
+      if(tasks.some(alreadyPlanned)){
+        showRoom()
+        status.textContent='Le planning a changé. Les tâches déjà prévues ont été retirées de la liste.'
         return
       }
-      const previous=state.bookings
-      state.bookings=previous.filter(row=>row.date!==day||!row.homeRotation||!matches(row))
       const duration=tasks.reduce((sum,task)=>sum+task.duration,0)
       const slot=homeSlot(day,duration)
       if(!slot){
-        state.bookings=previous
         status.textContent='Aucun créneau libre de '+duration+' min ce jour-là. Retire quelques tâches ou choisis un autre jour.'
         return
       }
