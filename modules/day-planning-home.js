@@ -299,6 +299,7 @@ export function mountPlanningWorkspace(container, bridge) {
   let freeTimeOpen = false
   const openRoomGroups = new Set()
   let catalogOpen = false
+  let extraHomeOpen = false
   const catalogRooms = new Set()
   const openRoutines = new Set()
   let saving = false
@@ -561,7 +562,7 @@ export function mountPlanningWorkspace(container, bridge) {
       const off = schedule.first == null && (settings.off || weekday === 0)
       const plan=(off?'repos-v5':'travail-v5')+'-'+(state.homeCatalog?.revision||'initial')
       if (settings.homeRotation === plan) continue
-      const retained = state.bookings.filter(task=>task.date!==day||!task.homeRotation||task.done||task.reportedFrom)
+      const retained = state.bookings.filter(task=>task.date!==day||!task.homeRotation||task.done||task.reportedFrom||task.extraBlock)
       if(retained.length!==state.bookings.length){
         state.bookings=retained
         changed=true
@@ -595,6 +596,80 @@ export function mountPlanningWorkspace(container, bridge) {
       }
     }
     if(changed) save()
+  }
+
+  function renderExtraHomeBlock(parent,day) {
+    const panel=add(parent,'details','')
+    panel.open=true
+    add(panel,'summary','Choisir les tâches du bloc Maison')
+    const label=add(panel,'label','Pièce ')
+    const room=add(label,'select','')
+    for(const [name] of homeRotation) add(room,'option',name).value=name
+    const list=add(panel,'div','')
+    const status=add(panel,'p','')
+    status.setAttribute('role','status')
+    let choices=[]
+    const selected=()=>choices.filter(row=>row.check.checked).map(row=>row.task)
+    const updateDuration=()=>{
+      const duration=selected().reduce((sum,task)=>sum+task.duration,0)
+      status.textContent=duration?'Durée du bloc · '+duration+' min':'Choisis les tâches à prévoir.'
+    }
+    const showRoom=()=>{
+      list.replaceChildren()
+      const groups=new Map()
+      for(const group of [...roomCatalog(room.value,'light'),...roomCatalog(room.value,'deep')]){
+        if(!groups.has(group.area)) groups.set(group.area,[])
+        groups.get(group.area).push(...group.tasks)
+      }
+      choices=[]
+      for(const [area,tasks] of groups){
+        const section=add(list,'details','')
+        add(section,'summary',area)
+        for(const task of tasks){
+          const check=input(section,task.title+' · '+task.duration+' min','checkbox')
+          check.onchange=updateDuration
+          choices.push({check,task})
+        }
+      }
+      updateDuration()
+    }
+    room.onchange=showRoom
+    showRoom()
+    button(panel,'Placer le bloc dans un créneau libre',()=>{
+      const tasks=selected()
+      if(!tasks.length) return
+      const ids=new Set(tasks.map(task=>task.id))
+      const matches=row=>ids.has(row.catalogId)||tasks.some(task=>
+        row.room===room.value&&row.area===task.area&&row.title===task.title)
+      if(state.bookings.some(row=>row.date===day&&matches(row)&&(!row.homeRotation||row.extraBlock||row.done||row.reportedFrom))){
+        status.textContent='Une tâche sélectionnée existe déjà pour ce jour. Décoche-la pour continuer.'
+        return
+      }
+      const previous=state.bookings
+      state.bookings=previous.filter(row=>row.date!==day||!row.homeRotation||!matches(row))
+      const duration=tasks.reduce((sum,task)=>sum+task.duration,0)
+      const slot=homeSlot(day,duration)
+      if(!slot){
+        state.bookings=previous
+        status.textContent='Aucun créneau libre de '+duration+' min ce jour-là. Retire quelques tâches ou choisis un autre jour.'
+        return
+      }
+      const blockId=crypto.randomUUID()
+      let cursor=slot.start
+      for(const task of tasks){
+        state.bookings.push({id:'extra-'+blockId+'-'+task.id,catalogId:task.id,date:day,room:room.value,
+          area:task.area,title:task.title,duration:task.duration,start:cursor,end:cursor+task.duration,
+          homeRotation:true,extraBlock:true,done:false})
+        cursor+=task.duration
+      }
+      for(const [plannedDay,settings] of Object.entries(state.days)){
+        if(plannedDay>day) delete settings.homeRotation
+      }
+      openRoomGroups.add(day+':'+slot.start+':'+room.value)
+      extraHomeOpen=false
+      save()
+      render()
+    })
   }
 
   function showHomeCatalog(parent) {
@@ -1443,6 +1518,15 @@ export function mountPlanningWorkspace(container, bridge) {
     home.disabled=!nextHome
     if (!rotationReady) add(navigation,'small','Chargement des tâches Maison…')
     else if (!nextHome) add(navigation,'small','Aucun créneau Maison disponible dans les prochains jours.')
+    if(date>=today){
+      const extra=button(navigation,extraHomeOpen?'Fermer le choix des tâches':'Ajouter un bloc Maison',()=>{
+        extraHomeOpen=!extraHomeOpen
+        render()
+      })
+      extra.setAttribute('aria-expanded',String(extraHomeOpen))
+      extra.disabled=!rotationReady
+      if(extraHomeOpen) renderExtraHomeBlock(container,date)
+    }
     showHomeCatalog(container)
     if (viewMode === 'week') {
       renderWeek(scrollLeft)
