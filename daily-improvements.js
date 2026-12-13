@@ -138,3 +138,28 @@
  };
  window.EmmaDailyImprovements={sessions,available,consumedIds};
 })();
+
+/* A named dish can be estimated as one prepared dish when ingredients are unknown. */
+(function(){
+  'use strict';
+  const saveMeal=validerConsommationV2Glow;
+  validerConsommationV2Glow=function(button){
+    const draft=window.glowConsommationDraft;
+    const name=draft?.nom?.trim();
+    if(!name || !Array.isArray(draft.ingredients) || draft.ingredients.length){
+      return saveMeal.call(this,button);
+    }
+    // The existing save pipeline snapshots the draft before its first await.
+    // A whole dish is estimated per portion and should not become a recipe.
+    window.glowConsommationDraft={
+      ...draft,
+      ingredients:[{nom:'Plat complet : '+name,quantite:draft.portions,unite:'portion'}],
+      enregistrerRecette:false
+    };
+    try{
+      return saveMeal.call(this,button);
+    }finally{
+      window.glowConsommationDraft=draft;
+    }
+  };
+})();
