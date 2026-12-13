@@ -301,7 +301,11 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
         renderGlowNutrition();
       });
       window.EmmaPersonalCare?.attachDashboard(aside);
-      grid.append(aside);
+      const spaces = document.createElement('details');
+      spaces.className = 'refonte-spaces-menu';
+      add('summary', 'Mes espaces', spaces);
+      spaces.append(aside);
+      grid.prepend(spaces);
       grid.classList.add('refonte-dashboard');
     }
 
