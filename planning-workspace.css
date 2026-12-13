@@ -51,7 +51,7 @@ dialog.day-workspace::backdrop {
 
 #hub-modules-grid.emma-hub-grid.refonte-dashboard {
   display: grid !important;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr) !important;
+  grid-template-columns: minmax(0, 1fr) !important;
   grid-auto-rows: min-content;
   align-items: start;
 }
@@ -392,3 +392,240 @@ dialog.day-workspace::backdrop {
 .nutrition-next-card h3 { margin: 0 0 .35rem; }
 .nutrition-next-card p { margin: .4rem 0 .65rem; }
 .nutrition-next-card .nutrition-food-art { width: 4rem; font-size: 2.35rem; }
+
+.day-workspace-cards {
+  display: grid;
+  gap: .65rem;
+  min-width: 0;
+}
+.day-workspace .day-workspace-cards > article {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  box-sizing: border-box;
+  min-height: var(--day-card-min-height, 0px);
+  min-width: 0;
+  border: 1px solid #ffffffdf;
+  border-radius: 1.1rem;
+  padding: .75rem 1rem;
+  background: linear-gradient(125deg,
+    color-mix(in srgb, var(--day-block-color) 36%, #fffaf8),
+    #fff9f7b8 84%);
+  box-shadow: 0 8px 22px #4c345109;
+}
+.day-workspace-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  color: var(--mut, #665c69);
+  font: 700 .75rem/1.25 'Nunito', sans-serif;
+}
+.day-workspace-card-meta > span {
+  flex: none;
+  border-radius: 2rem;
+  background: #ffffffa6;
+  border: 1px solid #ffffffe0;
+  padding: .13rem .45rem;
+}
+.day-workspace .day-workspace-cards > article > details {
+  border: 0;
+  background: transparent;
+  padding: .15rem 0 0;
+  margin: 0;
+}
+.day-workspace-cards > article > details > summary,
+.day-workspace-cards > article > h3 {
+  font: 800 clamp(1rem, 2vw, 1.15rem)/1.25 'Nunito', sans-serif;
+  color: color-mix(in srgb, var(--day-block-color) 47%, #322832);
+  margin: .25rem 0 .35rem;
+}
+.day-workspace-cards > article > :is(button, .day-workspace-actions) {
+  align-self: start;
+  margin-top: auto;
+}
+.day-workspace-cards > article > details:has(+ :is(button, .day-workspace-actions)) {
+  margin-bottom: .35rem;
+}
+.day-workspace-cards > article > button,
+.day-workspace-cards > article > .day-workspace-actions button {
+  min-height: 44px;
+}
+
+/* Keep native summary toggles and give them the dashboard's smaller affordance. */
+.day-workspace summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .45rem;
+  list-style: none;
+}
+.day-workspace summary::-webkit-details-marker { display: none; }
+.day-workspace summary::after {
+  content: '';
+  width: .38rem;
+  height: .38rem;
+  flex: 0 0 .38rem;
+  margin-inline: .2rem;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  opacity: .66;
+  transform: rotate(45deg);
+}
+.day-workspace details[open] > summary::after { transform: rotate(225deg); }
+.day-workspace summary:focus-visible {
+  outline: 2px solid var(--acc, #d9798c);
+  outline-offset: 3px;
+  border-radius: .25rem;
+}
+
+.day-workspace-cards .day-workspace-room-tasks {
+  gap: 0;
+  margin: .45rem 0;
+}
+.day-workspace-cards .day-workspace-room-tasks h4 {
+  margin: .75rem 0 .25rem;
+  font: 800 .75rem/1.2 'Nunito', sans-serif;
+  color: var(--mut, #665c69);
+}
+.day-workspace-cards .day-workspace-task-row {
+  display: grid;
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: .4rem;
+  padding: .4rem 0;
+  border-top: 1px solid #54415420;
+}
+.day-workspace-task-row > div > :is(strong, small) { display: block; }
+.day-workspace-task-row > div > strong { font-size: .88rem; }
+.day-workspace-task-row > div > small { color: var(--mut, #665c69); }
+.day-workspace-task-row.day-workspace-done > div { opacity: .65; }
+.day-workspace-task-row.day-workspace-done .day-workspace-task-options { grid-column: 3; }
+.day-workspace .day-workspace-cards .day-workspace-task-options {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.day-workspace .day-workspace-cards .day-workspace-task-options[open] {
+  grid-column: 1 / -1;
+  margin-top: .4rem;
+  padding: .55rem;
+  border-radius: .7rem;
+  background: #ffffff86;
+}
+.day-workspace .day-workspace-cards :is(.day-workspace-task-options > summary, .day-workspace-routine-menu) {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: .6rem;
+  border: 1px solid #ffffffc9;
+  background: #ffffff7d;
+  font-size: 1rem;
+  line-height: 1;
+}
+.day-workspace-cards :is(.day-workspace-task-options > summary, .day-workspace-routine-menu)::after {
+  display: none;
+}
+.day-workspace-cards .day-workspace-task-finish { min-height: 2.25rem; }
+.day-workspace-cards .day-workspace-routine-task {
+  align-items: center;
+  border-top: 1px solid #54415420;
+  padding-block: .25rem;
+}
+.day-workspace-cards .day-workspace-routine-task > label:has(input[type="checkbox"]) {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  align-items: center;
+  gap: .5rem;
+  min-height: 2rem;
+  margin: 0;
+}
+.day-workspace-cards .day-workspace-routine-task > label > input { flex: none; }
+.day-workspace-cards .day-workspace-routine-options > a { margin: .3rem 0; }
+
+#hub-modules-grid.refonte-dashboard > .refonte-spaces-menu {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  min-width: 0;
+}
+.refonte-spaces-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: .65rem;
+  list-style: none;
+  min-height: 44px;
+  padding: .4rem .95rem;
+  border: 1px solid #ffffffeb;
+  border-radius: 2rem;
+  background: #ffffff99;
+  color: var(--ink, #322832);
+  font-weight: 800;
+  cursor: pointer;
+}
+.refonte-spaces-menu > summary::-webkit-details-marker { display: none; }
+.refonte-spaces-menu > summary::after {
+  content: '';
+  inline-size: .35rem;
+  block-size: .35rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.refonte-spaces-menu[open] > summary::after { transform: rotate(225deg); }
+.refonte-spaces-menu > .refonte-sidebar { margin-top: .65rem; }
+@media (min-width: 701px) {
+  .refonte-spaces-menu > .refonte-sidebar {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .refonte-spaces-menu .refonte-shortcuts { grid-column: 1 / -1; }
+}
+
+/* The toolbar ellipsis is a single control, with its panel styled only when open. */
+.day-workspace .day-workspace-actions > details:has(> summary[aria-label="Options du planning"]) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.day-workspace .day-workspace-actions > details[open]:has(> summary[aria-label="Options du planning"]) {
+  padding: .4rem .65rem .55rem;
+  border: 1px solid #ffffffdf;
+  background: #fff9f4ad;
+}
+.day-workspace .day-workspace-actions > details > summary[aria-label="Options du planning"] {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  font-size: 1.05rem;
+  line-height: 1;
+}
+.day-workspace .day-workspace-actions > details > summary[aria-label="Options du planning"]::after {
+  display: none;
+}
+.day-workspace .day-workspace-actions > details > summary[aria-label="Options du planning"]:is(:hover, :focus-visible) {
+  background: #ffffff80;
+}
+
+.emma-planning-prompt {
+  box-sizing: border-box;
+  width: min(25rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  padding: 1.4rem;
+  color: var(--ink, #322832);
+  background: linear-gradient(135deg, #faf0f9, #fffaf7);
+  border: 1px solid #fff;
+  border-radius: 1.25rem;
+  box-shadow: 0 16px 48px #37274440;
+}
+.emma-planning-prompt::backdrop { background: #30264045; }
+.emma-planning-prompt h2 {
+  margin: 0 0 .5rem;
+  font: 800 1.2rem/1.25 'Nunito', sans-serif;
+}
+.emma-planning-prompt p { margin: .2rem 0 .75rem; }
+.emma-planning-prompt-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.emma-planning-prompt-actions button { min-height: 44px; }

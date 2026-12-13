@@ -167,6 +167,12 @@ const roomColors = {
   Perso: '#668FB5',
 }
 
+const cardRoomColors = {
+  Cuisine: '#cf815d', 'Salle de bain': '#68a592', Chambre: '#a581bf',
+  Salon: '#7998cc', Toilettes: '#cc84a4', Entrée: '#c5a251',
+  Dressing: '#a586c6', Chiens: '#789a66', Buanderie: '#6897ac', Linge: '#6897ac', Perso: '#668fb5',
+}
+
 const blockColors = {
   morning: '#8D78B8',
   admin: '#668FB5',
@@ -283,6 +289,20 @@ export function readPlanningHistory(uid) {
     b.date.localeCompare(a.date) || b.time.localeCompare(a.time))
 }
 
+export function choosePlanningPrompt(minute, blocks, hasMeal) {
+  const dinnerEnd = blocks.find(block => block.type === 'dinner')?.end ?? 20 * 60 + 30
+  if (minute >= Math.max(21 * 60, dinnerEnd + 30) && !hasMeal('diner')) {
+    return { type: 'diner', title: 'Tu veux noter ton dîner ?' }
+  }
+  if (minute >= 12 * 60 && minute < 19 * 60 && !hasMeal('dejeuner')) {
+    return { type: 'dejeuner', title: 'Tu veux noter ton déjeuner ?' }
+  }
+  const block = blocks.find(item => item.room && item.room !== 'Perso' && !item.done &&
+    item.start <= minute && minute < item.end &&
+    (!item.roomTasks || item.roomTasks.some(task => !task.done && task.start <= minute && minute < task.end)))
+  return block ? { block } : null
+}
+
 export function mountPlanningWorkspace(container, bridge) {
   const key = 'emma:planning-v1:' + bridge.uid
   let state
@@ -296,8 +316,13 @@ export function mountPlanningWorkspace(container, bridge) {
   let controlsOpen = false
   let rotationReady = !bridge.exchangePlanning
   let viewMode = 'day'
+  let hourlyView = false
   let freeTimeOpen = false
   const openRoomGroups = new Set()
+  const promptKey = key + ':prompt-until'
+  let promptUntil = 0
+  let activePrompt
+  const acceptedBlocks = new Set()
   let catalogOpen = false
   let extraHomeOpen = false
   const catalogRooms = new Set()
@@ -518,13 +543,20 @@ export function mountPlanningWorkspace(container, bridge) {
     render()
   }
 
-  function homeSlot(day, duration, admin = adminSchedule()) {
+  function homeSlotBounds(day, admin = adminSchedule()) {
     const schedule = getSchedule(day)
     const bounds = available(day, schedule)
     const occupied = [...bounds.occupied, ...admin.filter(item => item.date === day && Number.isFinite(item.end))]
     const weekday = new Date(day + 'T12:00:00').getDay()
     const earliest = schedule.first == null && !schedule.settings.off && weekday !== 0 ? 1170 : bounds.start
-    return firstSlot(occupied, Math.max(bounds.start, earliest), bounds.end, duration)
+    return { occupied, start: Math.max(bounds.start, earliest), end: bounds.end }
+  }
+
+  function homeSlot(day, duration, admin, chosenStart) {
+    const bounds = homeSlotBounds(day, admin)
+    if (chosenStart != null && chosenStart < bounds.start) return null
+    const slot = firstSlot(bounds.occupied, chosenStart ?? bounds.start, bounds.end, duration)
+    return chosenStart == null || slot?.start === chosenStart ? slot : null
   }
 
   function roomCatalog(room, mode) {
@@ -615,12 +647,31 @@ export function mountPlanningWorkspace(container, bridge) {
     const list=add(panel,'div','')
     const status=add(panel,'p','')
     status.setAttribute('role','status')
+    const slotLabel=add(panel,'label','Créneau libre ')
+    const slotInput=add(slotLabel,'select','')
     let choices=[]
     const alreadyPlanned=task=>extraHomeTaskAlreadyPlanned(state.bookings,day,room.value,task)
     const selected=()=>choices.filter(row=>row.check.checked).map(row=>row.task)
     const updateDuration=()=>{
       const duration=selected().reduce((sum,task)=>sum+task.duration,0)
-      status.textContent=!choices.length?'Toutes les tâches de cette pièce sont déjà prévues ou faites ce jour-là.':duration?'Durée du bloc · '+duration+' min':'Choisis les tâches à prévoir.'
+      const previous=slotInput.value
+      slotInput.replaceChildren()
+      add(slotInput,'option',duration?'Choisir un créneau':'Choisis des tâches').value=''
+      if(duration){
+        const {occupied,start:first,end}=homeSlotBounds(day)
+        let slot=firstSlot(occupied,first,end,duration)
+        // Search quarter-hour starts, including the first exact free start.
+        if(slot){
+          add(slotInput,'option',interval(slot)).value=String(slot.start)
+          for(let start=Math.floor(slot.start/15)*15+15;start+duration<=end;start+=15){
+            slot=firstSlot(occupied,start,end,duration)
+            if(slot?.start===start) add(slotInput,'option',interval(slot)).value=String(slot.start)
+          }
+        }
+      }
+      if([...slotInput.options].some(option=>option.value===previous)) slotInput.value=previous
+      slotInput.disabled=slotInput.options.length<2
+      status.textContent=duration&&slotInput.disabled?'Aucun créneau libre pour '+duration+' min.':!choices.length?'Toutes les tâches de cette pièce sont déjà prévues ou faites ce jour-là.':duration?'Durée du bloc · '+duration+' min':'Choisis les tâches à prévoir.'
     }
     const showRoom=()=>{
       list.replaceChildren()
@@ -654,7 +705,8 @@ export function mountPlanningWorkspace(container, bridge) {
         return
       }
       const duration=tasks.reduce((sum,task)=>sum+task.duration,0)
-      const slot=homeSlot(day,duration)
+      if(!slotInput.value){ status.textContent='Choisis un créneau libre.'; slotInput.focus(); return }
+      const slot=homeSlot(day,duration,adminSchedule(),Number(slotInput.value))
       if(!slot){
         status.textContent='Aucun créneau libre de '+duration+' min ce jour-là. Retire quelques tâches ou choisis un autre jour.'
         return
@@ -1072,12 +1124,14 @@ export function mountPlanningWorkspace(container, bridge) {
       return
     }
 
-    addCheck(row, title, start)
+    const reminder = addCheck(row, title, start)
     const options = add(row, 'details', '')
+    options.className = 'day-workspace-routine-options'
     const menu = add(options, 'summary', '⋯')
     menu.className = 'day-workspace-routine-menu'
     menu.setAttribute('aria-label', 'Options pour ' + title + ' : passer, reporter ou remplacer')
     menu.title = 'Passer, reporter ou remplacer'
+    if (reminder && root.closest('.day-workspace-cards')) options.append(reminder)
 
     const status = add(options, 'p', '')
     status.setAttribute('role', 'status')
@@ -1230,15 +1284,35 @@ export function mountPlanningWorkspace(container, bridge) {
         settings.checkTimes[title] = check.checked && day === today ? clock(now.getHours() * 60 + now.getMinutes()) : ''
         save()
       }
+      return reminder
     }
-    const detail = add(parent, 'details', '')
-    if (nested) detail.open = true
-    tint(detail, block)
+    const inCards = Boolean(parent.closest('.day-workspace-cards'))
+    const checklist = ['kitchen', 'evening-routine', 'robot'].includes(block.type)
+    const inlineChecklist = inCards && nested && checklist && !block.roomTasks && !block.room
+    const compact = inCards && nested && !block.roomTasks && Boolean(block.room)
+    const row = compact ? add(parent, 'div', '') : parent
+    if (compact) {
+      row.className = 'day-workspace-task-row'
+      row.classList.toggle('day-workspace-done', Boolean(block.done))
+      const label = add(row, 'div', '')
+      add(label, 'strong', block.title)
+      add(label, 'small', interval(block))
+    }
+    const detail = add(row, inlineChecklist ? 'section' : 'details', '')
+    if (nested && !compact && !inlineChecklist) detail.open = true
+    if (compact) detail.className = 'day-workspace-task-options'
+    else if (!inlineChecklist) tint(detail, block)
     detail.classList.toggle('day-workspace-done', Boolean(block.done))
     const name = (weekly || nested || block.routineReport ? block.title : block.room || block.title) || labels[block.type]
-    const title = block.roomTasks ? name + ' · ' + block.roomTasks.length + ' tâches · ' + (block.end-block.start) + ' min' : name
-    const heading = add(detail, 'summary', '')
-    if (weekly || nested) {
+    const title = block.roomTasks ? name + ' · ' + block.roomTasks.length +
+      (block.roomTasks.length === 1 ? ' tâche' : ' tâches') + (inCards ? '' : ' · ' + (block.end-block.start) + ' min') : name
+    const heading = add(detail, inlineChecklist ? 'h4' : 'summary', '')
+    if (inlineChecklist) {
+      heading.textContent = title + ' · ' + interval(block)
+    } else if (compact) {
+      heading.textContent = '⋯'
+      heading.setAttribute('aria-label', 'Options pour ' + block.title)
+    } else if (weekly || nested) {
       const time = block.roomTasks ? 'Dès ' + clock(block.start) : interval(block)
       add(heading, 'small', time + (proposed ? ' · Proposé' : ''))
       add(heading, 'strong', title + (block.done ? ' ✓' : ''))
@@ -1330,7 +1404,7 @@ export function mountPlanningWorkspace(container, bridge) {
       if (!block.done) addAppleReminder(detail, (block.area?block.room+' · '+block.area+' · ':'')+block.title, day, block.start)
       renderHomeReport(detail, block)
       if(!nested&&block.date&&block.room!=='Perso') renderHomeExtras(detail,block.room,day,block.start)
-      if (!block.done) button(detail, 'Fait', () => {
+      const finish = !block.done && button(compact ? row : detail, 'Fait', () => {
         if (block.done) return
         block.done = true
         const now = new Date()
@@ -1350,12 +1424,75 @@ export function mountPlanningWorkspace(container, bridge) {
         save()
         render()
       })
-    } else if (['kitchen', 'evening-routine', 'robot'].includes(block.type)) {
+      if (compact && finish) {
+        finish.classList.add('day-workspace-task-finish')
+        finish.setAttribute('aria-label', 'Marquer comme fait : ' + block.title)
+        row.insertBefore(finish, detail)
+      }
+    } else if (checklist) {
       if (block.type === 'evening-routine') renderCareRoutine(detail, day, 'Soir')
       const options = block.type === 'kitchen' ? ['Faire la vaisselle ou lancer le lave-vaisselle', 'Nettoyer la planche si utilisée', 'Essuyer le plan de travail'] :
         block.type === 'evening-routine' ? ['Douche', 'Soins', 'Hydratation'] : [block.title]
       for (const [index, text] of options.entries()) {
-        addRoutineCheck(detail, text, block.start + Math.floor((block.end - block.start) * index / options.length))
+        const start = block.start + Math.floor((block.end - block.start) * index / options.length)
+        if (!inCards) {
+          addRoutineCheck(detail, text, start)
+          continue
+        }
+        const line = add(detail, 'div', '')
+        line.className = 'day-workspace-routine-task'
+        const reminder = addRoutineCheck(line, text, start)
+        const actions = add(line, 'details', '')
+        actions.className = 'day-workspace-routine-options'
+        const menu = add(actions, 'summary', '⋯')
+        menu.className = 'day-workspace-routine-menu'
+        menu.setAttribute('aria-label', 'Rappel Apple pour ' + text)
+        actions.append(reminder)
+      }
+    }
+  }
+
+  function renderDayCards(parent, schedule, day, settings) {
+    const cards = add(parent, 'div', '')
+    cards.className = 'day-workspace-cards'
+    const blocks = schedule.some(block => block.type === 'lunch') ? schedule : [
+      ...schedule, { start: 12 * 60 + 30, title: 'Déjeuner', type: 'lunch' },
+    ].sort((a,b) => a.start-b.start)
+    for (const block of blocks) {
+      const card = add(cards, 'article', '')
+      if (block.room) card.dataset.roomPrompt = block.start + ':' + block.room
+      const color = block.color || cardRoomColors[block.room] ||
+        ({ lunch:'#db9a62', dinner:'#b883aa', morning:'#8a85c2', 'evening-routine':'#7c9bbb' })[block.type]
+      tint(card, { ...block, color })
+      const duration = block.end == null ? null : Math.max(0, block.end - block.start)
+      const meta = add(card, 'div', '')
+      meta.className = 'day-workspace-card-meta'
+      add(meta, 'small', duration == null ? clock(block.start) : interval(block))
+      if (duration != null) {
+        card.style.setProperty('--day-card-min-height', (64 + duration) + 'px')
+        const hours = Math.floor(duration / 60)
+        const minutes = duration % 60
+        const label = hours ? hours + ' h' + (minutes ? ' ' + String(minutes).padStart(2, '0') : '') : minutes + ' min'
+        add(meta, 'span', label)
+      }
+      if (block.type === 'lunch' || block.type === 'dinner') {
+        const type = block.type === 'lunch' ? 'dejeuner' : 'diner'
+        if (block.type === 'lunch') add(card, 'h3', block.title)
+        else renderScheduleBlock(card, block, day, settings)
+        const meals = bridge.mealSummary?.(day, type) || []
+        for (const meal of meals) add(card, 'p', meal)
+        if (bridge.openMeal && day <= today && day >= dateOffset(today, -6)) {
+          const actions = add(card, 'div', '')
+          actions.className = 'day-workspace-actions'
+          button(actions, meals.length ? 'Ajouter au repas' : 'Noter mon repas', () => bridge.openMeal(day, type))
+          if (day === today && bridge.photoMeal) button(actions, 'Prendre une photo', bridge.photoMeal)
+        }
+      } else {
+        renderScheduleBlock(card, block, day, settings)
+        if (block.clientName && bridge.openClientPayment && day <= today) {
+          const service = block.title.slice(block.clientName.length).replace(/^\s*—\s*/, '')
+          button(card, 'Encaisser', () => bridge.openClientPayment(day, block.clientName, service))
+        }
       }
     }
   }
@@ -1506,25 +1643,31 @@ export function mountPlanningWorkspace(container, bridge) {
     const syncStatus = add(container, 'div', syncMessage)
     syncStatus.className = 'planning-sync-status'
     syncStatus.setAttribute('role', 'status')
+    const dateMenu = add(navigation, 'details', '')
+    add(dateMenu, 'summary', new Date(date + 'T12:00:00').toLocaleDateString('fr-FR', {
+      weekday: 'short', day: 'numeric', month: 'short',
+    }))
     for (const [mode, label] of [['day', 'Jour'], ['week', 'Semaine']]) {
-      const toggle = button(navigation, label, () => { viewMode = mode; render() })
+      const toggle = button(dateMenu, label, () => { viewMode = mode; render() })
       toggle.setAttribute('aria-pressed', String(viewMode === mode))
     }
-    const nextHome = state.bookings.filter(task=>task.homeRotation&&task.date>=today&&!task.done&&
-      !getSchedule(task.date).displaced.includes(task))
-      .sort((a,b)=>a.date.localeCompare(b.date)||a.start-b.start)[0]
-    const home = button(navigation,'Prochain bloc Maison',()=>{
-      if (!nextHome) return
-      date=nextHome.date
-      viewMode='day'
-      openRoomGroups.add(date+':'+nextHome.start+':'+nextHome.room)
+    const picker = input(dateMenu, 'Choisir une date', 'date', date)
+    picker.onchange = () => { if (picker.value) { date = picker.value; render() } }
+    button(dateMenu, 'Aujourd’hui', () => { date = today; viewMode = 'day'; render() })
+    const menu = add(navigation, 'details', '')
+    const menuTitle = add(menu, 'summary', '⋯')
+    menuTitle.className = 'day-workspace-routine-menu'
+    menuTitle.setAttribute('aria-label', 'Options du planning')
+    const display = button(menu, hourlyView ? 'Vue par blocs' : 'Vue horaire', () => {
+      viewMode = 'day'
+      hourlyView = !hourlyView
       render()
     })
-    home.disabled=!nextHome
-    if (!rotationReady) add(navigation,'small','Chargement des tâches Maison…')
-    else if (!nextHome) add(navigation,'small','Aucun créneau Maison disponible dans les prochains jours.')
+    display.setAttribute('aria-pressed', String(hourlyView && viewMode === 'day'))
+    showHomeCatalog(menu)
+    if (!rotationReady) add(menu,'small','Chargement des tâches Maison…')
     if(date>=today){
-      const extra=button(navigation,extraHomeOpen?'Fermer le choix des tâches':'Ajouter un bloc Maison',()=>{
+      const extra=button(navigation,extraHomeOpen?'Fermer le choix des tâches':'+ Ajouter un bloc',()=>{
         extraHomeOpen=!extraHomeOpen
         render()
       })
@@ -1532,16 +1675,12 @@ export function mountPlanningWorkspace(container, bridge) {
       extra.disabled=!rotationReady
       if(extraHomeOpen) renderExtraHomeBlock(container,date)
     }
-    showHomeCatalog(container)
     if (viewMode === 'week') {
       renderWeek(scrollLeft)
       if (state.calendarKey) void publishCalendar()
       return
     }
-    const picker = input(navigation, 'Date', 'date', date)
-    picker.onchange = () => { if (picker.value) { date = picker.value; render() } }
-    button(navigation, 'Aujourd’hui', () => { date = today; render() })
-    const controls = document.createElement('details')
+    const controls = add(menu, 'details', '')
     controls.className = 'day-workspace-controls'
     controls.open = controlsOpen
     controls.ontoggle = () => { if (controls.isConnected) controlsOpen = controls.open }
@@ -1564,14 +1703,17 @@ export function mountPlanningWorkspace(container, bridge) {
       })
     }
     add(controls, 'p', 'Réveil conseillé ' + clock(morning.wake) + ' · Coucher conseillé ' + clock(evening.bedtime))
-    if (date === today) {
-      const wake = button(navigation, settings.actualWake == null ? 'Je suis réveillée' : 'Réveil noté à ' + clock(settings.actualWake), () => {
+    if (date === today && settings.actualWake == null) {
+      const now = new Date()
+      const wakeParent = now.getHours() < 12 ? navigation : menu
+      button(wakeParent, 'Je suis réveillée', () => {
         const now = new Date()
         settings.actualWake = now.getHours() * 60 + now.getMinutes()
         save()
         render()
       })
-      wake.disabled = settings.actualWake != null
+    } else if (date === today) {
+      add(menu, 'small', 'Réveil noté à ' + clock(settings.actualWake))
     }
     const notices = document.createElement('div')
     if (date === today && laundryNotice) add(notices, 'p', laundryNotice).setAttribute('role', 'status')
@@ -1632,25 +1774,80 @@ export function mountPlanningWorkspace(container, bridge) {
       free.setAttribute('aria-expanded', String(freeTimeOpen))
       if (freeTimeOpen) renderFreeTime(container)
     }
-    const optionsButton = button(navigation, 'Options', () => {
-      controls.open = !controls.open
-      if (controls.open) controls.scrollIntoView?.({ block: 'nearest' })
-    })
-    optionsButton.setAttribute('aria-controls', 'emma-day-options')
-    controls.id = 'emma-day-options'
     const admin = adminSchedule()
     renderAdmin(container, date, admin)
-    renderDayTimeline(container, scheduleBlocks({ morning, evening, clients, personal, robots, bookings }), date, settings)
+    const schedule = scheduleBlocks({ morning, evening, clients, personal, robots, bookings })
+    if (hourlyView) renderDayTimeline(container, schedule, date, settings)
+    else renderDayCards(container, schedule, date, settings)
     renderCareSuggestions(container,date)
     if (notices.childElementCount) container.append(notices)
-    container.append(controls)
     bridge.syncAdminNotifications?.(admin)
     if (state.calendarKey) void publishCalendar()
+  }
+
+  function closePlanningPrompt() {
+    activePrompt?.close()
+    activePrompt?.remove()
+    activePrompt = undefined
+  }
+
+  function maybePrompt() {
+    const now = new Date()
+    if (document.hidden || !bridge.isCurrent?.() || !container.closest('#hubPage')?.getClientRects().length ||
+      now.toLocaleDateString('sv-SE') !== today || activePrompt ||
+      document.querySelector('dialog[open], #mainModal.open')) return
+    try { promptUntil = Math.max(promptUntil, Number(localStorage.getItem(promptKey)) || 0) } catch {}
+    if (now.getTime() < promptUntil) return
+    const minute = now.getHours() * 60 + now.getMinutes()
+    const schedule = scheduleBlocks(getSchedule(today))
+    const prompt = choosePlanningPrompt(minute, schedule.filter(block =>
+      !acceptedBlocks.has(block.start + ':' + block.room)), type => !bridge.hasMeal || bridge.hasMeal(today, type))
+    if (!prompt) return
+
+    const dialog = add(document.body, 'dialog', '')
+    dialog.className = 'emma-planning-prompt'
+    const heading = add(dialog, 'h2', prompt.title || 'Tu en es où ?')
+    heading.id = 'emma-planning-prompt-title'
+    dialog.setAttribute('aria-labelledby', heading.id)
+    const { block, type } = prompt
+    if (block) add(dialog, 'p', 'Tu avais prévu ' + block.room + ' jusqu’à ' + clock(block.end) + '.')
+    const actions = add(dialog, 'div', '')
+    actions.className = 'emma-planning-prompt-actions'
+    const finish = action => {
+      promptUntil = Date.now() + 30 * 60 * 1000
+      try { localStorage.setItem(promptKey, String(promptUntil)) } catch {}
+      closePlanningPrompt()
+      action?.()
+    }
+    if (block) {
+      button(actions, 'Voir les tâches', () => finish(() => {
+        const id = block.start + ':' + block.room
+        acceptedBlocks.add(id)
+        date = today
+        viewMode = 'day'
+        hourlyView = false
+        openRoomGroups.add(today + ':' + id)
+        render()
+        const card = [...container.querySelectorAll('[data-room-prompt]')].find(node => node.dataset.roomPrompt === id)
+        const details = card?.querySelector('details')
+        if (details) details.open = true
+        card?.scrollIntoView({ block: 'center' })
+      })).className = 'btn bd'
+    } else {
+      button(actions, 'Écrire', () => finish(() => bridge.openMeal(today, type))).className = 'btn bd'
+      if (bridge.photoMeal) button(actions, 'Photo', () => finish(bridge.photoMeal))
+    }
+    button(actions, 'Plus tard', () => finish())
+    dialog.oncancel = event => { event.preventDefault(); finish() }
+    activePrompt = dialog
+    dialog.showModal()
   }
 
   render()
   void sync?.flush(true)
   return {
+    maybePrompt,
+    closePlanningPrompt,
     refresh() { render(); void sync?.flush() },
     sync() { void sync?.flush(true); if (state.calendarKey) void publishCalendar() },
   }

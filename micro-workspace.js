@@ -5,6 +5,7 @@
 
   if(!emmaMicroFrame){
     let frame;
+    let pendingPayment;
     const open=document.createElement('button');
     open.className='logout-btn';
     open.textContent='Micro →';
@@ -17,10 +18,11 @@
       if(window.emmaMicroSession().user?.uid===uid) DB.caisse=JSON.parse(JSON.stringify(rows));
     };
     window.fermerComptaMicro=()=>{
+      pendingPayment=undefined;
       if(frame) frame.hidden=true;
       app.classList.add('visible');
     };
-    open.onclick=()=>{
+    function openMicro(){
       if(!window.emmaMicroSession().user) return;
       if(!frame){
         frame=document.createElement('iframe');
@@ -34,9 +36,24 @@
       }
       frame.hidden=false;
       app.classList.remove('visible');
+      return true;
+    }
+    open.onclick=openMicro;
+    function deliverPayment(){
+      if(!pendingPayment||!frame||frame.hidden) return;
+      if(frame.contentWindow.emmaReceiveMicroPayment?.(pendingPayment)) pendingPayment=undefined;
+    }
+    window.emmaDeliverMicroPayment=deliverPayment;
+    window.emmaOpenMicroPayment=details=>{
+      if(!window.emmaMicroSession().user) return false;
+      pendingPayment=details;
+      if(!openMicro()){pendingPayment=undefined;return false;}
+      deliverPayment();
+      return true;
     };
     const lock=verrouillerSessionEmma;
     verrouillerSessionEmma=function(){
+      pendingPayment=undefined;
       frame?.remove();
       frame=undefined;
       return lock.apply(this,arguments);
@@ -430,6 +447,27 @@
     applyParamsToUI();
     app.classList.add('visible');
     goTab('dashboard',app.querySelector('.tab'));
+    window.emmaReceiveMicroPayment=({day,name,service})=>{
+      if(!chargementReussi||window.parent.emmaMicroSession().user?.uid!==user.uid) return false;
+      goTab('caisse',app.querySelector(".tab[onclick*=caisse]"));
+      openModal('caisse');
+      document.getElementById('fDate').value=day;
+      document.getElementById('fNom').value=name;
+      const select=document.getElementById('fPrest');
+      if(service){
+        const label=nomPrestationAgendaEmma(service)||service;
+        if(![...select.options].some(option=>option.value===label)) select.add(new Option(label,label));
+        select.value=label;
+      }
+      const amount=document.getElementById('fMnt');
+      amount.placeholder='Reste à encaisser';
+      const hint=document.createElement('small');
+      hint.textContent='Saisis le montant reçu. Déduis tout acompte déjà enregistré.';
+      amount.after(hint);
+      amount.focus();
+      return true;
+    };
+    window.parent.emmaDeliverMicroPayment?.();
   })().catch(error=>{
     console.error(error);
     const message=document.createElement('p');
