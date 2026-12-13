@@ -296,6 +296,7 @@ export function mountPlanningWorkspace(container, bridge) {
   let controlsOpen = false
   let rotationReady = !bridge.exchangePlanning
   let viewMode = 'day'
+  let hourlyView = false
   let freeTimeOpen = false
   const openRoomGroups = new Set()
   let catalogOpen = false
@@ -518,13 +519,20 @@ export function mountPlanningWorkspace(container, bridge) {
     render()
   }
 
-  function homeSlot(day, duration, admin = adminSchedule()) {
+  function homeSlotBounds(day, admin = adminSchedule()) {
     const schedule = getSchedule(day)
     const bounds = available(day, schedule)
     const occupied = [...bounds.occupied, ...admin.filter(item => item.date === day && Number.isFinite(item.end))]
     const weekday = new Date(day + 'T12:00:00').getDay()
     const earliest = schedule.first == null && !schedule.settings.off && weekday !== 0 ? 1170 : bounds.start
-    return firstSlot(occupied, Math.max(bounds.start, earliest), bounds.end, duration)
+    return { occupied, start: Math.max(bounds.start, earliest), end: bounds.end }
+  }
+
+  function homeSlot(day, duration, admin, chosenStart) {
+    const bounds = homeSlotBounds(day, admin)
+    if (chosenStart != null && chosenStart < bounds.start) return null
+    const slot = firstSlot(bounds.occupied, chosenStart ?? bounds.start, bounds.end, duration)
+    return chosenStart == null || slot?.start === chosenStart ? slot : null
   }
 
   function roomCatalog(room, mode) {
@@ -615,12 +623,31 @@ export function mountPlanningWorkspace(container, bridge) {
     const list=add(panel,'div','')
     const status=add(panel,'p','')
     status.setAttribute('role','status')
+    const slotLabel=add(panel,'label','Créneau libre ')
+    const slotInput=add(slotLabel,'select','')
     let choices=[]
     const alreadyPlanned=task=>extraHomeTaskAlreadyPlanned(state.bookings,day,room.value,task)
     const selected=()=>choices.filter(row=>row.check.checked).map(row=>row.task)
     const updateDuration=()=>{
       const duration=selected().reduce((sum,task)=>sum+task.duration,0)
-      status.textContent=!choices.length?'Toutes les tâches de cette pièce sont déjà prévues ou faites ce jour-là.':duration?'Durée du bloc · '+duration+' min':'Choisis les tâches à prévoir.'
+      const previous=slotInput.value
+      slotInput.replaceChildren()
+      add(slotInput,'option',duration?'Choisir un créneau':'Choisis des tâches').value=''
+      if(duration){
+        const {occupied,start:first,end}=homeSlotBounds(day)
+        let slot=firstSlot(occupied,first,end,duration)
+        // Search quarter-hour starts, including the first exact free start.
+        if(slot){
+          add(slotInput,'option',interval(slot)).value=String(slot.start)
+          for(let start=Math.floor(slot.start/15)*15+15;start+duration<=end;start+=15){
+            slot=firstSlot(occupied,start,end,duration)
+            if(slot?.start===start) add(slotInput,'option',interval(slot)).value=String(slot.start)
+          }
+        }
+      }
+      if([...slotInput.options].some(option=>option.value===previous)) slotInput.value=previous
+      slotInput.disabled=slotInput.options.length<2
+      status.textContent=duration&&slotInput.disabled?'Aucun créneau libre pour '+duration+' min.':!choices.length?'Toutes les tâches de cette pièce sont déjà prévues ou faites ce jour-là.':duration?'Durée du bloc · '+duration+' min':'Choisis les tâches à prévoir.'
     }
     const showRoom=()=>{
       list.replaceChildren()
@@ -654,7 +681,8 @@ export function mountPlanningWorkspace(container, bridge) {
         return
       }
       const duration=tasks.reduce((sum,task)=>sum+task.duration,0)
-      const slot=homeSlot(day,duration)
+      if(!slotInput.value){ status.textContent='Choisis un créneau libre.'; slotInput.focus(); return }
+      const slot=homeSlot(day,duration,adminSchedule(),Number(slotInput.value))
       if(!slot){
         status.textContent='Aucun créneau libre de '+duration+' min ce jour-là. Retire quelques tâches ou choisis un autre jour.'
         return
@@ -1360,6 +1388,38 @@ export function mountPlanningWorkspace(container, bridge) {
     }
   }
 
+  function renderDayCards(parent, schedule, day, settings) {
+    const cards = add(parent, 'div', '')
+    cards.className = 'day-workspace-cards'
+    const blocks = schedule.some(block => block.type === 'lunch') ? schedule : [
+      ...schedule, { start: 12 * 60 + 30, title: 'Déjeuner', type: 'lunch', color: '#C4A24E' },
+    ].sort((a,b) => a.start-b.start)
+    for (const block of blocks) {
+      const card = add(cards, 'article', '')
+      tint(card, block)
+      add(card, 'small', block.end == null ? clock(block.start) : interval(block))
+      if (block.type === 'lunch' || block.type === 'dinner') {
+        const type = block.type === 'lunch' ? 'dejeuner' : 'diner'
+        if (block.type === 'lunch') add(card, 'h3', block.title)
+        else renderScheduleBlock(card, block, day, settings)
+        const meals = bridge.mealSummary?.(day, type) || []
+        for (const meal of meals) add(card, 'p', meal)
+        if (bridge.openMeal && day <= today && day >= dateOffset(today, -6)) {
+          const actions = add(card, 'div', '')
+          actions.className = 'day-workspace-actions'
+          button(actions, meals.length ? 'Ajouter au repas' : 'Noter mon repas', () => bridge.openMeal(day, type))
+          if (day === today && bridge.photoMeal) button(actions, 'Prendre une photo', bridge.photoMeal)
+        }
+      } else {
+        renderScheduleBlock(card, block, day, settings)
+        if (block.clientName && bridge.openClientPayment && day <= today) {
+          const service = block.title.slice(block.clientName.length).replace(/^\s*—\s*/, '')
+          button(card, 'Encaisser', () => bridge.openClientPayment(day, block.clientName, service))
+        }
+      }
+    }
+  }
+
   function renderDayTimeline(parent, schedule, day, settings) {
     const start = 7 * 60
     const end = 24 * 60
@@ -1640,7 +1700,14 @@ export function mountPlanningWorkspace(container, bridge) {
     controls.id = 'emma-day-options'
     const admin = adminSchedule()
     renderAdmin(container, date, admin)
-    renderDayTimeline(container, scheduleBlocks({ morning, evening, clients, personal, robots, bookings }), date, settings)
+    const display = button(navigation, hourlyView ? 'Vue par blocs' : 'Vue horaire', () => {
+      hourlyView = !hourlyView
+      render()
+    })
+    display.setAttribute('aria-pressed', String(hourlyView))
+    const schedule = scheduleBlocks({ morning, evening, clients, personal, robots, bookings })
+    if (hourlyView) renderDayTimeline(container, schedule, date, settings)
+    else renderDayCards(container, schedule, date, settings)
     renderCareSuggestions(container,date)
     if (notices.childElementCount) container.append(notices)
     container.append(controls)
