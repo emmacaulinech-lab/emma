@@ -409,7 +409,7 @@ dialog.day-workspace::backdrop {
   border-radius: 1.1rem;
   padding: .75rem 1rem;
   background: linear-gradient(125deg,
-    color-mix(in srgb, var(--day-block-color) 24%, #fffaf8),
+    color-mix(in srgb, var(--day-block-color) 36%, #fffaf8),
     #fff9f7b8 84%);
   box-shadow: 0 8px 22px #4c345109;
 }
@@ -478,3 +478,71 @@ dialog.day-workspace::backdrop {
   outline-offset: 3px;
   border-radius: .25rem;
 }
+
+.day-workspace-cards .day-workspace-room-tasks {
+  gap: 0;
+  margin: .45rem 0;
+}
+.day-workspace-cards .day-workspace-room-tasks h4 {
+  margin: .75rem 0 .25rem;
+  font: 800 .75rem/1.2 'Nunito', sans-serif;
+  color: var(--mut, #665c69);
+}
+.day-workspace-cards .day-workspace-task-row {
+  display: grid;
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: .4rem;
+  padding: .4rem 0;
+  border-top: 1px solid #54415420;
+}
+.day-workspace-task-row > div > :is(strong, small) { display: block; }
+.day-workspace-task-row > div > strong { font-size: .88rem; }
+.day-workspace-task-row > div > small { color: var(--mut, #665c69); }
+.day-workspace-task-row.day-workspace-done > div { opacity: .65; }
+.day-workspace-task-row.day-workspace-done .day-workspace-task-options { grid-column: 3; }
+.day-workspace .day-workspace-cards .day-workspace-task-options {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.day-workspace .day-workspace-cards .day-workspace-task-options[open] {
+  grid-column: 1 / -1;
+  margin-top: .4rem;
+  padding: .55rem;
+  border-radius: .7rem;
+  background: #ffffff86;
+}
+.day-workspace .day-workspace-cards :is(.day-workspace-task-options > summary, .day-workspace-routine-menu) {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: .6rem;
+  border: 1px solid #ffffffc9;
+  background: #ffffff7d;
+  font-size: 1rem;
+  line-height: 1;
+}
+.day-workspace-cards :is(.day-workspace-task-options > summary, .day-workspace-routine-menu)::after {
+  display: none;
+}
+.day-workspace-cards .day-workspace-task-finish { min-height: 2.25rem; }
+.day-workspace-cards .day-workspace-routine-task {
+  align-items: center;
+  border-top: 1px solid #54415420;
+  padding-block: .25rem;
+}
+.day-workspace-cards .day-workspace-routine-task > label:has(input[type="checkbox"]) {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  align-items: center;
+  gap: .5rem;
+  min-height: 2rem;
+  margin: 0;
+}
+.day-workspace-cards .day-workspace-routine-task > label > input { flex: none; }
+.day-workspace-cards .day-workspace-routine-options > a { margin: .3rem 0; }
