@@ -294,7 +294,7 @@ export function choosePlanningPrompt(minute, blocks, hasMeal) {
   if (minute >= Math.max(21 * 60, dinnerEnd + 30) && !hasMeal('diner')) {
     return { type: 'diner', title: 'Tu veux noter ton dîner ?' }
   }
-  if (minute >= 14 * 60 && minute < 19 * 60 && !hasMeal('dejeuner')) {
+  if (minute >= 12 * 60 && minute < 19 * 60 && !hasMeal('dejeuner')) {
     return { type: 'dejeuner', title: 'Tu veux noter ton déjeuner ?' }
   }
   const block = blocks.find(item => item.room && item.room !== 'Perso' && !item.done &&
