@@ -609,3 +609,23 @@ dialog.day-workspace::backdrop {
 .day-workspace .day-workspace-actions > details > summary[aria-label="Options du planning"]:is(:hover, :focus-visible) {
   background: #ffffff80;
 }
+
+.emma-planning-prompt {
+  box-sizing: border-box;
+  width: min(25rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  padding: 1.4rem;
+  color: var(--ink, #322832);
+  background: linear-gradient(135deg, #faf0f9, #fffaf7);
+  border: 1px solid #fff;
+  border-radius: 1.25rem;
+  box-shadow: 0 16px 48px #37274440;
+}
+.emma-planning-prompt::backdrop { background: #30264045; }
+.emma-planning-prompt h2 {
+  margin: 0 0 .5rem;
+  font: 800 1.2rem/1.25 'Nunito', sans-serif;
+}
+.emma-planning-prompt p { margin: .2rem 0 .75rem; }
+.emma-planning-prompt-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.emma-planning-prompt-actions button { min-height: 44px; }
