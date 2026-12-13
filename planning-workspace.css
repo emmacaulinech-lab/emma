@@ -392,3 +392,38 @@ dialog.day-workspace::backdrop {
 .nutrition-next-card h3 { margin: 0 0 .35rem; }
 .nutrition-next-card p { margin: .4rem 0 .65rem; }
 .nutrition-next-card .nutrition-food-art { width: 4rem; font-size: 2.35rem; }
+
+.day-workspace-cards {
+  display: grid;
+  gap: .8rem;
+  min-width: 0;
+}
+.day-workspace .day-workspace-cards > article {
+  border-inline-start-width: 5px;
+  border-radius: 1.1rem;
+  padding: .9rem 1rem;
+  min-width: 0;
+  background: color-mix(in srgb, var(--day-block-color) 23%, #fff9f6);
+}
+.day-workspace-cards > article > small {
+  display: block;
+  font-family: 'DM Mono', monospace;
+}
+.day-workspace .day-workspace-cards > article > details {
+  border: 0;
+  background: transparent;
+  padding: .15rem 0 0;
+  margin: 0;
+}
+.day-workspace-cards > article > details > summary,
+.day-workspace-cards > article > h3 {
+  font: 700 clamp(1.55rem, 4vw, 2rem)/1.1 'Cormorant Garamond', Georgia, serif;
+  margin: .2rem 0 .35rem;
+}
+.day-workspace-cards > article > :is(button, .day-workspace-actions) {
+  margin-top: .45rem;
+}
+.day-workspace-cards > article > button,
+.day-workspace-cards > article > .day-workspace-actions button {
+  min-height: 44px;
+}
