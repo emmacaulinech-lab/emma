@@ -297,7 +297,7 @@ async function personalizedIdeas(type, personal, previousIdeas, ingredient) {
   return (Array.isArray(ideas?.ideas) ? ideas.ideas : []).flatMap(idea => {
     const name = typeof idea?.name === 'string' ? idea.name.trim() : ''
     const key = normalizeMealName(name)
-    const items = Array.isArray(idea?.ingredients) ? idea.ingredients.map(normaliserIngredientConsommationGlow) : []
+    const items = Array.isArray(idea?.ingredients) ? idea.ingredients.map(item => normaliserIngredientConsommationGlow(item)) : []
     if (!key || used.has(key) || !items.length || items.some(item => !item.nom || !(Number(item.quantite)>0) || !item.unite)) return []
     used.add(key)
     return [{ name, reason: typeof idea.reason === 'string' ? idea.reason : '', emoji: typeof idea.emoji === 'string' ? idea.emoji : '',
@@ -395,6 +395,7 @@ export function mountNutritionAdvice(root, bridge) {
       analyze.disabled = true
       status.textContent = 'Enregistrement…'
       try {
+        if (!chargementReussi || !userRef) throw Error('Attends le chargement de tes données avant d’enregistrer.')
         initialiserGlowDuJour()
         const date = savedEntry?.date || dateLocaleISO()
         const nutrition = nutritionJourSaisieGlow(date, true)
@@ -406,8 +407,8 @@ export function mountNutritionAdvice(root, bridge) {
         if (index < 0) meals.push(savedEntry)
         else meals[index] = savedEntry
         const chosen = repasPrevuExpliciteGlow(type) || {}
-        await sauvegarderConsommationDateGlow(date, type, chosen)
         savedEntry.sauvegardeNonConfirmee = false
+        await sauvegarderConsommationDateGlow(date, type, chosen)
         renderGlowNutrition()
         toast('Repas enregistré ✓')
       } catch (error) {
