@@ -395,19 +395,35 @@ dialog.day-workspace::backdrop {
 
 .day-workspace-cards {
   display: grid;
-  gap: .8rem;
+  gap: .65rem;
   min-width: 0;
 }
 .day-workspace .day-workspace-cards > article {
-  border-inline-start-width: 5px;
-  border-radius: 1.1rem;
-  padding: .9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  box-sizing: border-box;
+  min-height: var(--day-card-min-height, 0px);
   min-width: 0;
-  background: color-mix(in srgb, var(--day-block-color) 23%, #fff9f6);
+  border: 1px solid color-mix(in srgb, var(--day-block-color) 25%, white);
+  border-inline-start: 5px solid var(--day-block-color);
+  border-radius: .85rem;
+  padding: .65rem .8rem;
+  background: color-mix(in srgb, var(--day-block-color) 20%, #fff9f6);
 }
-.day-workspace-cards > article > small {
-  display: block;
-  font-family: 'DM Mono', monospace;
+.day-workspace-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  color: var(--ink, #322832);
+  font: 500 .71rem 'DM Mono', monospace;
+}
+.day-workspace-card-meta > span {
+  flex: none;
+  border-radius: 2rem;
+  background: #ffffffa6;
+  padding: .14rem .45rem;
 }
 .day-workspace .day-workspace-cards > article > details {
   border: 0;
@@ -417,11 +433,15 @@ dialog.day-workspace::backdrop {
 }
 .day-workspace-cards > article > details > summary,
 .day-workspace-cards > article > h3 {
-  font: 700 clamp(1.55rem, 4vw, 2rem)/1.1 'Cormorant Garamond', Georgia, serif;
+  font: 700 clamp(1.35rem, 4vw, 1.75rem)/1.05 'Cormorant Garamond', Georgia, serif;
   margin: .2rem 0 .35rem;
 }
 .day-workspace-cards > article > :is(button, .day-workspace-actions) {
-  margin-top: .45rem;
+  align-self: start;
+  margin-top: auto;
+}
+.day-workspace-cards > article > details:has(+ :is(button, .day-workspace-actions)) {
+  margin-bottom: .35rem;
 }
 .day-workspace-cards > article > button,
 .day-workspace-cards > article > .day-workspace-actions button {
