@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const homeModule = import('./modules/day-planning-home.js?v=44');
+  const homeModule = import('./modules/day-planning-home.js?v=45');
   const glowModule = import('./modules/day-planning-glow.js?v=36');
   syncAgendaVersJournal = async function (rows = agendaData, day = document.getElementById('agenda-date')?.value || new Date().toLocaleDateString('sv-SE', {timeZone:'Europe/Paris'})) {
     const account = userRef;
@@ -381,6 +381,21 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
           if (!response.ok) throw Error('Calendrier indisponible.');
         },
         importPlanity: offerWeek,
+        openClientPayment(day, name, service) {
+          if (!window.emmaOpenMicroPayment?.({ day, name, service })) toast('La caisse Micro est indisponible. Vérifie ta connexion.');
+        },
+        mealSummary(day, type) {
+          if (!datesSaisieNutritionGlow().includes(day)) return [];
+          return (nutritionJourSaisieGlow(day).repas || []).filter(meal => meal.type === type)
+            .map(meal => meal.nom || (meal.aliments || []).map(item => typeof item === 'string' ? item : item.nom).filter(Boolean).join(' · '))
+            .filter(Boolean);
+        },
+        openMeal(day, type) {
+          goModule('glow');
+          renderGlowNutrition();
+          ouvrirConsommationV2Glow(type, null, day);
+        },
+        photoMeal: prendreRepasPhotoDepuisHub,
         async prioritize(tasks) {
           if (!localStorage.getItem('anthropic_key')) return [];
           const result = await demanderJSONNutritionGlow(
