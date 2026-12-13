@@ -405,25 +405,28 @@ dialog.day-workspace::backdrop {
   box-sizing: border-box;
   min-height: var(--day-card-min-height, 0px);
   min-width: 0;
-  border: 1px solid color-mix(in srgb, var(--day-block-color) 25%, white);
-  border-inline-start: 5px solid var(--day-block-color);
-  border-radius: .85rem;
-  padding: .65rem .8rem;
-  background: color-mix(in srgb, var(--day-block-color) 20%, #fff9f6);
+  border: 1px solid #ffffffdf;
+  border-radius: 1.1rem;
+  padding: .75rem 1rem;
+  background: linear-gradient(125deg,
+    color-mix(in srgb, var(--day-block-color) 24%, #fffaf8),
+    #fff9f7b8 84%);
+  box-shadow: 0 8px 22px #4c345109;
 }
 .day-workspace-card-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: .5rem;
-  color: var(--ink, #322832);
-  font: 500 .71rem 'DM Mono', monospace;
+  color: var(--mut, #665c69);
+  font: 700 .75rem/1.25 'Nunito', sans-serif;
 }
 .day-workspace-card-meta > span {
   flex: none;
   border-radius: 2rem;
   background: #ffffffa6;
-  padding: .14rem .45rem;
+  border: 1px solid #ffffffe0;
+  padding: .13rem .45rem;
 }
 .day-workspace .day-workspace-cards > article > details {
   border: 0;
@@ -433,8 +436,9 @@ dialog.day-workspace::backdrop {
 }
 .day-workspace-cards > article > details > summary,
 .day-workspace-cards > article > h3 {
-  font: 700 clamp(1.35rem, 4vw, 1.75rem)/1.05 'Cormorant Garamond', Georgia, serif;
-  margin: .2rem 0 .35rem;
+  font: 800 clamp(1rem, 2vw, 1.15rem)/1.25 'Nunito', sans-serif;
+  color: color-mix(in srgb, var(--day-block-color) 47%, #322832);
+  margin: .25rem 0 .35rem;
 }
 .day-workspace-cards > article > :is(button, .day-workspace-actions) {
   align-self: start;
@@ -446,4 +450,31 @@ dialog.day-workspace::backdrop {
 .day-workspace-cards > article > button,
 .day-workspace-cards > article > .day-workspace-actions button {
   min-height: 44px;
+}
+
+/* Keep native summary toggles and give them the dashboard's smaller affordance. */
+.day-workspace summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .45rem;
+  list-style: none;
+}
+.day-workspace summary::-webkit-details-marker { display: none; }
+.day-workspace summary::after {
+  content: '';
+  width: .38rem;
+  height: .38rem;
+  flex: 0 0 .38rem;
+  margin-inline: .2rem;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  opacity: .66;
+  transform: rotate(45deg);
+}
+.day-workspace details[open] > summary::after { transform: rotate(225deg); }
+.day-workspace summary:focus-visible {
+  outline: 2px solid var(--acc, #d9798c);
+  outline-offset: 3px;
+  border-radius: .25rem;
 }
