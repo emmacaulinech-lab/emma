@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const homeModule = import('./modules/day-planning-home.js?v=49');
+  const homeModule = import('./modules/day-planning-home.js?v=50');
   const glowModule = import('./modules/day-planning-glow.js?v=36');
   syncAgendaVersJournal = async function (rows = agendaData, day = document.getElementById('agenda-date')?.value || new Date().toLocaleDateString('sv-SE', {timeZone:'Europe/Paris'})) {
     const account = userRef;
@@ -388,6 +388,10 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
         openClientPayment(day, name, service) {
           if (!window.emmaOpenMicroPayment?.({ day, name, service })) toast('La caisse Micro est indisponible. Vérifie ta connexion.');
         },
+        hasMeal(day, type) {
+          return datesSaisieNutritionGlow().includes(day) &&
+            (nutritionJourSaisieGlow(day).repas || []).some(meal => meal.type === type);
+        },
         mealSummary(day, type) {
           if (!datesSaisieNutritionGlow().includes(day)) return [];
           return (nutritionJourSaisieGlow(day).repas || []).filter(meal => meal.type === type)
@@ -468,11 +472,20 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
         },
       });
       window.addEventListener('focus', workspace.sync)
+      window.addEventListener('focus', workspace.maybePrompt)
       window.addEventListener('online', workspace.sync)
-      mounted.set(mini, { owner, refresh:workspace.refresh, dispose() {
+      document.addEventListener('visibilitychange', workspace.maybePrompt)
+      mounted.set(mini, { owner, refresh() {
+        workspace.refresh()
+        queueMicrotask(workspace.maybePrompt)
+      }, dispose() {
         window.removeEventListener('focus', workspace.sync)
+        window.removeEventListener('focus', workspace.maybePrompt)
         window.removeEventListener('online', workspace.sync)
+        document.removeEventListener('visibilitychange', workspace.maybePrompt)
+        workspace.closePlanningPrompt()
       } })
+      queueMicrotask(workspace.maybePrompt)
     };
 
     window.emmaPlanningRefonteActive = true;
