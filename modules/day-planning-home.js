@@ -167,6 +167,12 @@ const roomColors = {
   Perso: '#668FB5',
 }
 
+const cardRoomColors = {
+  Cuisine: '#cf815d', 'Salle de bain': '#68a592', Chambre: '#a581bf',
+  Salon: '#7998cc', Toilettes: '#cc84a4', Entrée: '#c5a251',
+  Dressing: '#a586c6', Chiens: '#789a66', Buanderie: '#6897ac', Linge: '#6897ac', Perso: '#668fb5',
+}
+
 const blockColors = {
   morning: '#8D78B8',
   admin: '#668FB5',
@@ -1100,12 +1106,14 @@ export function mountPlanningWorkspace(container, bridge) {
       return
     }
 
-    addCheck(row, title, start)
+    const reminder = addCheck(row, title, start)
     const options = add(row, 'details', '')
+    options.className = 'day-workspace-routine-options'
     const menu = add(options, 'summary', '⋯')
     menu.className = 'day-workspace-routine-menu'
     menu.setAttribute('aria-label', 'Options pour ' + title + ' : passer, reporter ou remplacer')
     menu.title = 'Passer, reporter ou remplacer'
+    if (reminder && root.closest('.day-workspace-cards')) options.append(reminder)
 
     const status = add(options, 'p', '')
     status.setAttribute('role', 'status')
@@ -1258,15 +1266,31 @@ export function mountPlanningWorkspace(container, bridge) {
         settings.checkTimes[title] = check.checked && day === today ? clock(now.getHours() * 60 + now.getMinutes()) : ''
         save()
       }
+      return reminder
     }
-    const detail = add(parent, 'details', '')
-    if (nested) detail.open = true
-    tint(detail, block)
+    const inCards = Boolean(parent.closest('.day-workspace-cards'))
+    const compact = inCards && nested && !block.roomTasks && Boolean(block.room)
+    const row = compact ? add(parent, 'div', '') : parent
+    if (compact) {
+      row.className = 'day-workspace-task-row'
+      row.classList.toggle('day-workspace-done', Boolean(block.done))
+      const label = add(row, 'div', '')
+      add(label, 'strong', block.title)
+      add(label, 'small', interval(block))
+    }
+    const detail = add(row, 'details', '')
+    if (nested && !compact) detail.open = true
+    if (compact) detail.className = 'day-workspace-task-options'
+    else tint(detail, block)
     detail.classList.toggle('day-workspace-done', Boolean(block.done))
     const name = (weekly || nested || block.routineReport ? block.title : block.room || block.title) || labels[block.type]
-    const title = block.roomTasks ? name + ' · ' + block.roomTasks.length + ' tâches · ' + (block.end-block.start) + ' min' : name
+    const title = block.roomTasks ? name + ' · ' + block.roomTasks.length +
+      (block.roomTasks.length === 1 ? ' tâche' : ' tâches') + (inCards ? '' : ' · ' + (block.end-block.start) + ' min') : name
     const heading = add(detail, 'summary', '')
-    if (weekly || nested) {
+    if (compact) {
+      heading.textContent = '⋯'
+      heading.setAttribute('aria-label', 'Options pour ' + block.title)
+    } else if (weekly || nested) {
       const time = block.roomTasks ? 'Dès ' + clock(block.start) : interval(block)
       add(heading, 'small', time + (proposed ? ' · Proposé' : ''))
       add(heading, 'strong', title + (block.done ? ' ✓' : ''))
@@ -1358,7 +1382,7 @@ export function mountPlanningWorkspace(container, bridge) {
       if (!block.done) addAppleReminder(detail, (block.area?block.room+' · '+block.area+' · ':'')+block.title, day, block.start)
       renderHomeReport(detail, block)
       if(!nested&&block.date&&block.room!=='Perso') renderHomeExtras(detail,block.room,day,block.start)
-      if (!block.done) button(detail, 'Fait', () => {
+      const finish = !block.done && button(compact ? row : detail, 'Fait', () => {
         if (block.done) return
         block.done = true
         const now = new Date()
@@ -1378,6 +1402,11 @@ export function mountPlanningWorkspace(container, bridge) {
         save()
         render()
       })
+      if (compact && finish) {
+        finish.classList.add('day-workspace-task-finish')
+        finish.setAttribute('aria-label', 'Marquer comme fait : ' + block.title)
+        row.insertBefore(finish, detail)
+      }
     } else if (['kitchen', 'evening-routine', 'robot'].includes(block.type)) {
       if (block.type === 'evening-routine') renderCareRoutine(detail, day, 'Soir')
       const options = block.type === 'kitchen' ? ['Faire la vaisselle ou lancer le lave-vaisselle', 'Nettoyer la planche si utilisée', 'Essuyer le plan de travail'] :
@@ -1392,11 +1421,13 @@ export function mountPlanningWorkspace(container, bridge) {
     const cards = add(parent, 'div', '')
     cards.className = 'day-workspace-cards'
     const blocks = schedule.some(block => block.type === 'lunch') ? schedule : [
-      ...schedule, { start: 12 * 60 + 30, title: 'Déjeuner', type: 'lunch', color: '#C4A24E' },
+      ...schedule, { start: 12 * 60 + 30, title: 'Déjeuner', type: 'lunch' },
     ].sort((a,b) => a.start-b.start)
     for (const block of blocks) {
       const card = add(cards, 'article', '')
-      tint(card, block)
+      const color = block.color || cardRoomColors[block.room] ||
+        ({ lunch:'#db9a62', dinner:'#b883aa', morning:'#8a85c2', 'evening-routine':'#7c9bbb' })[block.type]
+      tint(card, { ...block, color })
       const duration = block.end == null ? null : Math.max(0, block.end - block.start)
       const meta = add(card, 'div', '')
       meta.className = 'day-workspace-card-meta'
