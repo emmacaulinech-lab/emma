@@ -274,14 +274,18 @@ export function mountNutritionAdvice(root, bridge) {
   result.className = 'nutrition-results'
   let request = 0
 
+  const shownIdeas = new Map()
+
   async function suggest(type, emoji, label, personal = false) {
     const id = ++request
     result.replaceChildren()
     element(result, 'p', 'EMMA cherche des idées…')
     result.scrollIntoView?.({ block: 'nearest' })
     try {
-      const ideas = await bridge.suggest(type, personal)
+      const previous = shownIdeas.get(type) || []
+      const ideas = await bridge.suggest(type, personal, previous)
       if (id !== request) return
+      shownIdeas.set(type, [...new Set(ideas.map(idea => idea.name).concat(previous))].slice(0, 18))
       result.replaceChildren()
       element(result, 'h3', personal ? 'Ton conseil IA · ' + label : 'Idées pour ' + label.toLowerCase())
       for (const idea of ideas) {
@@ -289,7 +293,8 @@ export function mountNutritionAdvice(root, bridge) {
         plateIllustration(card, idea)
         button(card, 'J’ai mangé ça', () => bridge.log(type, idea))
       }
-      if (!ideas.length) element(result, 'p', 'Aucune idée disponible. Réessaie ou ouvre tes recettes.')
+      if (!ideas.length) element(result, 'p', 'Aucune nouvelle idée disponible pour ce repas.')
+      button(result, 'D’autres idées', () => suggest(type, emoji, label, personal))
     } catch (error) {
       if (id !== request) return
       result.replaceChildren()
