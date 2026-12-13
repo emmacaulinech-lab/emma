@@ -51,7 +51,7 @@ dialog.day-workspace::backdrop {
 
 #hub-modules-grid.emma-hub-grid.refonte-dashboard {
   display: grid !important;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr) !important;
+  grid-template-columns: minmax(0, 1fr) !important;
   grid-auto-rows: min-content;
   align-items: start;
 }
@@ -546,3 +546,40 @@ dialog.day-workspace::backdrop {
 }
 .day-workspace-cards .day-workspace-routine-task > label > input { flex: none; }
 .day-workspace-cards .day-workspace-routine-options > a { margin: .3rem 0; }
+
+#hub-modules-grid.refonte-dashboard > .refonte-spaces-menu {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  min-width: 0;
+}
+.refonte-spaces-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: .65rem;
+  list-style: none;
+  min-height: 44px;
+  padding: .4rem .95rem;
+  border: 1px solid #ffffffeb;
+  border-radius: 2rem;
+  background: #ffffff99;
+  color: var(--ink, #322832);
+  font-weight: 800;
+  cursor: pointer;
+}
+.refonte-spaces-menu > summary::-webkit-details-marker { display: none; }
+.refonte-spaces-menu > summary::after {
+  content: '';
+  inline-size: .35rem;
+  block-size: .35rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.refonte-spaces-menu[open] > summary::after { transform: rotate(225deg); }
+.refonte-spaces-menu > .refonte-sidebar { margin-top: .65rem; }
+@media (min-width: 701px) {
+  .refonte-spaces-menu > .refonte-sidebar {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .refonte-spaces-menu .refonte-shortcuts { grid-column: 1 / -1; }
+}
