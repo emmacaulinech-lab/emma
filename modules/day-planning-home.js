@@ -1397,7 +1397,17 @@ export function mountPlanningWorkspace(container, bridge) {
     for (const block of blocks) {
       const card = add(cards, 'article', '')
       tint(card, block)
-      add(card, 'small', block.end == null ? clock(block.start) : interval(block))
+      const duration = block.end == null ? null : Math.max(0, block.end - block.start)
+      const meta = add(card, 'div', '')
+      meta.className = 'day-workspace-card-meta'
+      add(meta, 'small', duration == null ? clock(block.start) : interval(block))
+      if (duration != null) {
+        card.style.setProperty('--day-card-min-height', (64 + duration) + 'px')
+        const hours = Math.floor(duration / 60)
+        const minutes = duration % 60
+        const label = hours ? hours + ' h' + (minutes ? ' ' + String(minutes).padStart(2, '0') : '') : minutes + ' min'
+        add(meta, 'span', label)
+      }
       if (block.type === 'lunch' || block.type === 'dinner') {
         const type = block.type === 'lunch' ? 'dejeuner' : 'diner'
         if (block.type === 'lunch') add(card, 'h3', block.title)
