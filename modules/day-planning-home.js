@@ -1269,6 +1269,8 @@ export function mountPlanningWorkspace(container, bridge) {
       return reminder
     }
     const inCards = Boolean(parent.closest('.day-workspace-cards'))
+    const checklist = ['kitchen', 'evening-routine', 'robot'].includes(block.type)
+    const inlineChecklist = inCards && nested && checklist && !block.roomTasks && !block.room
     const compact = inCards && nested && !block.roomTasks && Boolean(block.room)
     const row = compact ? add(parent, 'div', '') : parent
     if (compact) {
@@ -1278,16 +1280,18 @@ export function mountPlanningWorkspace(container, bridge) {
       add(label, 'strong', block.title)
       add(label, 'small', interval(block))
     }
-    const detail = add(row, 'details', '')
-    if (nested && !compact) detail.open = true
+    const detail = add(row, inlineChecklist ? 'section' : 'details', '')
+    if (nested && !compact && !inlineChecklist) detail.open = true
     if (compact) detail.className = 'day-workspace-task-options'
-    else tint(detail, block)
+    else if (!inlineChecklist) tint(detail, block)
     detail.classList.toggle('day-workspace-done', Boolean(block.done))
     const name = (weekly || nested || block.routineReport ? block.title : block.room || block.title) || labels[block.type]
     const title = block.roomTasks ? name + ' · ' + block.roomTasks.length +
       (block.roomTasks.length === 1 ? ' tâche' : ' tâches') + (inCards ? '' : ' · ' + (block.end-block.start) + ' min') : name
-    const heading = add(detail, 'summary', '')
-    if (compact) {
+    const heading = add(detail, inlineChecklist ? 'h4' : 'summary', '')
+    if (inlineChecklist) {
+      heading.textContent = title + ' · ' + interval(block)
+    } else if (compact) {
       heading.textContent = '⋯'
       heading.setAttribute('aria-label', 'Options pour ' + block.title)
     } else if (weekly || nested) {
@@ -1407,12 +1411,25 @@ export function mountPlanningWorkspace(container, bridge) {
         finish.setAttribute('aria-label', 'Marquer comme fait : ' + block.title)
         row.insertBefore(finish, detail)
       }
-    } else if (['kitchen', 'evening-routine', 'robot'].includes(block.type)) {
+    } else if (checklist) {
       if (block.type === 'evening-routine') renderCareRoutine(detail, day, 'Soir')
       const options = block.type === 'kitchen' ? ['Faire la vaisselle ou lancer le lave-vaisselle', 'Nettoyer la planche si utilisée', 'Essuyer le plan de travail'] :
         block.type === 'evening-routine' ? ['Douche', 'Soins', 'Hydratation'] : [block.title]
       for (const [index, text] of options.entries()) {
-        addRoutineCheck(detail, text, block.start + Math.floor((block.end - block.start) * index / options.length))
+        const start = block.start + Math.floor((block.end - block.start) * index / options.length)
+        if (!inCards) {
+          addRoutineCheck(detail, text, start)
+          continue
+        }
+        const line = add(detail, 'div', '')
+        line.className = 'day-workspace-routine-task'
+        const reminder = addRoutineCheck(line, text, start)
+        const actions = add(line, 'details', '')
+        actions.className = 'day-workspace-routine-options'
+        const menu = add(actions, 'summary', '⋯')
+        menu.className = 'day-workspace-routine-menu'
+        menu.setAttribute('aria-label', 'Rappel Apple pour ' + text)
+        actions.append(reminder)
       }
     }
   }
