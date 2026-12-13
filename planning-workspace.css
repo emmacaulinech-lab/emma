@@ -583,3 +583,29 @@ dialog.day-workspace::backdrop {
   }
   .refonte-spaces-menu .refonte-shortcuts { grid-column: 1 / -1; }
 }
+
+/* The toolbar ellipsis is a single control, with its panel styled only when open. */
+.day-workspace .day-workspace-actions > details:has(> summary[aria-label="Options du planning"]) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.day-workspace .day-workspace-actions > details[open]:has(> summary[aria-label="Options du planning"]) {
+  padding: .4rem .65rem .55rem;
+  border: 1px solid #ffffffdf;
+  background: #fff9f4ad;
+}
+.day-workspace .day-workspace-actions > details > summary[aria-label="Options du planning"] {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  font-size: 1.05rem;
+  line-height: 1;
+}
+.day-workspace .day-workspace-actions > details > summary[aria-label="Options du planning"]::after {
+  display: none;
+}
+.day-workspace .day-workspace-actions > details > summary[aria-label="Options du planning"]:is(:hover, :focus-visible) {
+  background: #ffffff80;
+}
