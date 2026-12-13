@@ -289,6 +289,20 @@ export function readPlanningHistory(uid) {
     b.date.localeCompare(a.date) || b.time.localeCompare(a.time))
 }
 
+export function choosePlanningPrompt(minute, blocks, hasMeal) {
+  const dinnerEnd = blocks.find(block => block.type === 'dinner')?.end ?? 20 * 60 + 30
+  if (minute >= Math.max(21 * 60, dinnerEnd + 30) && !hasMeal('diner')) {
+    return { type: 'diner', title: 'Tu veux noter ton dîner ?' }
+  }
+  if (minute >= 14 * 60 && minute < 19 * 60 && !hasMeal('dejeuner')) {
+    return { type: 'dejeuner', title: 'Tu veux noter ton déjeuner ?' }
+  }
+  const block = blocks.find(item => item.room && item.room !== 'Perso' && !item.done &&
+    item.start <= minute && minute < item.end &&
+    (!item.roomTasks || item.roomTasks.some(task => !task.done && task.start <= minute && minute < task.end)))
+  return block ? { block } : null
+}
+
 export function mountPlanningWorkspace(container, bridge) {
   const key = 'emma:planning-v1:' + bridge.uid
   let state
@@ -305,6 +319,10 @@ export function mountPlanningWorkspace(container, bridge) {
   let hourlyView = false
   let freeTimeOpen = false
   const openRoomGroups = new Set()
+  const promptKey = key + ':prompt-until'
+  let promptUntil = 0
+  let activePrompt
+  const acceptedBlocks = new Set()
   let catalogOpen = false
   let extraHomeOpen = false
   const catalogRooms = new Set()
@@ -1442,6 +1460,7 @@ export function mountPlanningWorkspace(container, bridge) {
     ].sort((a,b) => a.start-b.start)
     for (const block of blocks) {
       const card = add(cards, 'article', '')
+      if (block.room) card.dataset.roomPrompt = block.start + ':' + block.room
       const color = block.color || cardRoomColors[block.room] ||
         ({ lunch:'#db9a62', dinner:'#b883aa', morning:'#8a85c2', 'evening-routine':'#7c9bbb' })[block.type]
       tint(card, { ...block, color })
@@ -1766,9 +1785,69 @@ export function mountPlanningWorkspace(container, bridge) {
     if (state.calendarKey) void publishCalendar()
   }
 
+  function closePlanningPrompt() {
+    activePrompt?.close()
+    activePrompt?.remove()
+    activePrompt = undefined
+  }
+
+  function maybePrompt() {
+    const now = new Date()
+    if (document.hidden || !bridge.isCurrent?.() || !container.closest('#hubPage')?.getClientRects().length ||
+      now.toLocaleDateString('sv-SE') !== today || activePrompt ||
+      document.querySelector('dialog[open], #mainModal.open')) return
+    try { promptUntil = Math.max(promptUntil, Number(localStorage.getItem(promptKey)) || 0) } catch {}
+    if (now.getTime() < promptUntil) return
+    const minute = now.getHours() * 60 + now.getMinutes()
+    const schedule = scheduleBlocks(getSchedule(today))
+    const prompt = choosePlanningPrompt(minute, schedule.filter(block =>
+      !acceptedBlocks.has(block.start + ':' + block.room)), type => !bridge.hasMeal || bridge.hasMeal(today, type))
+    if (!prompt) return
+
+    const dialog = add(document.body, 'dialog', '')
+    dialog.className = 'emma-planning-prompt'
+    const heading = add(dialog, 'h2', prompt.title || 'Tu en es où ?')
+    heading.id = 'emma-planning-prompt-title'
+    dialog.setAttribute('aria-labelledby', heading.id)
+    const { block, type } = prompt
+    if (block) add(dialog, 'p', 'Tu avais prévu ' + block.room + ' jusqu’à ' + clock(block.end) + '.')
+    const actions = add(dialog, 'div', '')
+    actions.className = 'emma-planning-prompt-actions'
+    const finish = action => {
+      promptUntil = Date.now() + 30 * 60 * 1000
+      try { localStorage.setItem(promptKey, String(promptUntil)) } catch {}
+      closePlanningPrompt()
+      action?.()
+    }
+    if (block) {
+      button(actions, 'Voir les tâches', () => finish(() => {
+        const id = block.start + ':' + block.room
+        acceptedBlocks.add(id)
+        date = today
+        viewMode = 'day'
+        hourlyView = false
+        openRoomGroups.add(today + ':' + id)
+        render()
+        const card = [...container.querySelectorAll('[data-room-prompt]')].find(node => node.dataset.roomPrompt === id)
+        const details = card?.querySelector('details')
+        if (details) details.open = true
+        card?.scrollIntoView({ block: 'center' })
+      })).className = 'btn bd'
+    } else {
+      button(actions, 'Écrire', () => finish(() => bridge.openMeal(today, type))).className = 'btn bd'
+      if (bridge.photoMeal) button(actions, 'Photo', () => finish(bridge.photoMeal))
+    }
+    button(actions, 'Plus tard', () => finish())
+    dialog.oncancel = event => { event.preventDefault(); finish() }
+    activePrompt = dialog
+    dialog.showModal()
+  }
+
   render()
   void sync?.flush(true)
   return {
+    maybePrompt,
+    closePlanningPrompt,
     refresh() { render(); void sync?.flush() },
     sync() { void sync?.flush(true); if (state.calendarKey) void publishCalendar() },
   }
