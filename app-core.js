@@ -76,7 +76,29 @@ facturationAuth.onAuthStateChanged(async user => {
 // ═══════════════════════════════════════
 // AUTH
 // ═══════════════════════════════════════
-const emmaAuthStartup=emmaMicroFrame?Promise.resolve():auth.setPersistence(firebase.auth.Auth.Persistence.SESSION).then(()=>auth.signOut());
+const emmaTrustKey='emma_trusted_iphone_uid';
+const emmaIsIPhone=/\biPhone\b/.test(navigator.userAgent);
+const emmaTrustChoice=document.createElement('input');
+emmaTrustChoice.type='checkbox';
+if(!emmaMicroFrame&&emmaIsIPhone){
+  const label=document.createElement('label');
+  label.append(emmaTrustChoice,' Faire confiance à cet iPhone');
+  document.getElementById('emma-login-form').append(label);
+}
+function lireIPhoneDeConfiance(){
+  try{return emmaIsIPhone?localStorage.getItem(emmaTrustKey):null;}catch{return null;}
+}
+const emmaAuthStartup=emmaMicroFrame?Promise.resolve(): (async ()=>{
+  const trustedUid=lireIPhoneDeConfiance();
+  const persistence=firebase.auth.Auth.Persistence;
+  await auth.setPersistence(trustedUid?persistence.LOCAL:persistence.SESSION);
+  if(trustedUid&&auth.currentUser?.uid===trustedUid){
+    emmaValidatedUid=trustedUid;
+  }else{
+    await auth.signOut();
+    if(trustedUid)localStorage.removeItem(emmaTrustKey);
+  }
+})();
 emmaAuthStartup.catch(error=>{console.error('Initialisation connexion EMMA',error);});
 function verrouillerSessionEmma(){
   emmaValidatedUid=null;emmaOpenedUid=null;currentUser=null;userRef=null;
@@ -101,7 +123,19 @@ async function doLogin(){
   emmaLoginInProgress=true;
   try{
     await emmaAuthStartup;
+    const trustIPhone=emmaIsIPhone&&emmaTrustChoice.checked;
+    const persistence=firebase.auth.Auth.Persistence;
+    await auth.setPersistence(persistence.SESSION);
     const credential=await auth.signInWithEmailAndPassword(email,pwd);
+    if(trustIPhone){
+      try{
+        localStorage.setItem(emmaTrustKey,credential.user.uid);
+        await auth.setPersistence(persistence.LOCAL);
+      }catch(error){
+        try{localStorage.removeItem(emmaTrustKey);}catch{}
+        console.warn('Impossible de mémoriser la session sur cet iPhone',error);
+      }
+    }
     emmaValidatedUid=credential.user.uid;
     if(apiKey)localStorage.setItem('anthropic_key',apiKey);else localStorage.removeItem('anthropic_key');
     document.getElementById('loginPwd').value='';
@@ -123,7 +157,12 @@ async function doLogin(){
     errEl.textContent=error.code?.startsWith('auth/')?'Connexion impossible : vérifie ton e-mail et ton mot de passe.':'Connexion ou chargement impossible. Réessaie.';
   }finally{emmaLoginInProgress=false;}
 }
-function doLogout(){verrouillerSessionEmma();auth.signOut();}
+function doLogout(){
+  try{localStorage.removeItem(emmaTrustKey);}catch{}
+  emmaTrustChoice.checked=false;
+  verrouillerSessionEmma();
+  auth.signOut();
+}
 document.getElementById('loginPwd').addEventListener('keydown',event=>{if(event.key==='Enter')doLogin();});
 async function appliquerSessionEmma(user){
   if(user&&emmaValidatedUid===user.uid){
@@ -150,6 +189,16 @@ async function appliquerSessionEmma(user){
     }
     if(emmaValidatedUid!==user.uid||currentUser?.uid!==user.uid)return;
     goHub();
+    if(!emmaLoginInProgress){
+      if(facturationAuth.currentUser){
+        facturationUid=facturationAuth.currentUser.uid;
+        loadFacturesLimagecils().then(()=>renderHubOverview()).catch(console.warn);
+      }
+      if(banquePersoAuth.currentUser){
+        banquePersoUid=banquePersoAuth.currentUser.uid;
+        loadSoldeBanquePerso().then(()=>renderHubOverview()).catch(console.warn);
+      }
+    }
     if("Notification" in window&&Notification.permission==="granted"){
       setTimeout(async()=>{
         await abonnerEmmaAuxPush();
@@ -158,7 +207,7 @@ async function appliquerSessionEmma(user){
     }
   }else verrouillerSessionEmma();
 }
-if(!emmaMicroFrame) auth.onAuthStateChanged(user=>{appliquerSessionEmma(user).catch(error=>{console.error(error);verrouillerSessionEmma();document.getElementById('loginErr').textContent='Chargement impossible. Réessaie.';});});
+if(!emmaMicroFrame) auth.onAuthStateChanged(user=>{emmaAuthStartup.then(()=>{if(user===auth.currentUser)return appliquerSessionEmma(user);}).catch(error=>{console.error(error);verrouillerSessionEmma();document.getElementById('loginErr').textContent='Chargement impossible. Réessaie.';});});
 window.addEventListener('storage',event=>{
   if(event.key!=='workspace_access_event')return;
   try{if(JSON.parse(event.newValue||'null')?.app==='limagecils')verrouillerSessionEmma();}catch{}
