@@ -2530,8 +2530,10 @@ async function genererConvocationFormation(etudianteId){
       const reference=CALIBRAGE_CONVOCATIONS_EMMA[modeleReference];
       const {pdf}=await chargerModeleEmma(modeleReference,reference.sha,2,'.pdf');
       const [page,pageProgramme]=pdf.getPages();
-      const normal=await pdf.embedFont(PDFLib.StandardFonts.Helvetica);
-      const gras=await pdf.embedFont(PDFLib.StandardFonts.HelveticaBold);
+      const lashUp=donnees.formationId==='lashup';
+      // Reprendre la typographie du modèle Débutante Express pour Lash Up.
+      const normal=await pdf.embedFont(lashUp?PDFLib.StandardFonts.TimesRoman:PDFLib.StandardFonts.Helvetica);
+      const gras=await pdf.embedFont(lashUp?PDFLib.StandardFonts.TimesRomanBold:PDFLib.StandardFonts.HelveticaBold);
       const rose=PDFLib.rgb(1,.40,.69);
       const noir=PDFLib.rgb(.12,.12,.14);
       const blanc=PDFLib.rgb(1,1,1);
@@ -2561,14 +2563,15 @@ async function genererConvocationFormation(etudianteId){
       pageProgramme.drawRectangle({x:40,y:105,width:515,height:720,color:blanc});
 
       page.drawText('Le : '+new Date().toLocaleDateString('fr-FR'),{x:390,y:748,size:10,font:gras,color:noir});
-      centrer(page,'CONVOCATION',632,17,gras,rose);
-      centrer(page,'Formation « '+donnees.formationLabel+' »',610,12,gras,rose);
-      centrer(page,'Bienvenue '+(donnees.prenom||donnees.nomComplet)+' !',580,13,gras,rose);
+      centrer(page,'CONVOCATION',632,lashUp?21:17,gras,rose);
+      centrer(page,'Formation « '+donnees.formationLabel+' »',610,lashUp?15:12,gras,rose);
+      centrer(page,'Bienvenue '+(donnees.prenom||donnees.nomComplet)+' !',580,lashUp?16:13,gras,rose);
       page.drawLine({start:{x:47,y:560},end:{x:548,y:560},thickness:1,color:rose});
 
+      const dates=lashUp?'Date : '+donnees.dateDebut:'Dates : du '+donnees.dateDebut+' au '+donnees.dateFin;
       let y=535;
       page.drawText('VOTRE SESSION', {x:48,y,size:12,font:gras,color:noir});y-=23;
-      y=paragraphes(page,'Dates : du '+donnees.dateDebut+' au '+donnees.dateFin+'\nHoraires : '+infos.horaires+'\nLieu : '+(donnees.lieu||'LIMAGE SCHOOL'),48,y,495,10.5,normal,noir,15)-4;
+      y=paragraphes(page,dates+'\nHoraires : '+infos.horaires+'\nLieu : '+(donnees.lieu||'LIMAGE SCHOOL'),48,y,495,10.5,normal,noir,15)-4;
       page.drawText('EXERCICES ET MODELES', {x:48,y,size:12,font:gras,color:noir});y-=22;
       y=paragraphes(page,infos.modeles+' La prestation modèle est gratuite.',48,y,495,10.5,normal,noir,15)-5;
       const texteGiulia='Si vous venez de loin ou ne pouvez pas amener vos modèles, nous pouvons nous charger de les trouver. Giulia vous contactera pour organiser leur planning.';
@@ -4051,7 +4054,7 @@ const INFOS_FORMATIONS_PERSO={
     modeles:'1 modèle à 14h30.'
   },
   'lashup':{
-    horaires:'1 journée, de 9h30 à 15h30',
+    horaires:'1 journée, de 9 h 30 à 17 h',
     programme:"Protocole LASH UP’ complet : rehaussement, technique du baume, teinture, soin, hygiène, diagnostic, tarification, rentabilité et création de contenu.",
     modeles:'2 modèles : à 13h00 et à 15h00.'
   },
