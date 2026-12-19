@@ -3817,9 +3817,19 @@ async function autoRapproch(){
 // VIR Caisse ↔ Banque : désormais géré uniquement via le rapprochement manuel (rapprocheBanque)
   // Fixes ↔ Banque
   for(const f of DB.fixes){
-    const bMatch=DB.banque.filter(b=>dm(b.date)===f.mois&&b.nom===f.nom&&b.montant<0);
+    const bMatch=DB.banque.filter(b=>{
+      if(dm(b.date)!==f.mois||Number(b.montant)>=0) return false;
+      if(!emmaMicroFrame) return b.nom===f.nom;
+      const owner=[...DB.fixes,...DB.variables,...(DB.chargesLissees||[])].find(c=>(c.banqueIds||[]).includes(b.id));
+      if(owner) return owner===f;
+      if(b.ignorerRapprochement) return false;
+      return normalizeNom(b.nom||'')===normalizeNom(f.nom||'')&&
+        DB.fixes.find(c=>c.mois===f.mois&&normalizeNom(c.nom||'')===normalizeNom(f.nom||''))===f;
+    });
     if(bMatch.length){
-      const tot=bMatch.reduce((s,b)=>s+b.montant,0);
+      const tot=emmaMicroFrame
+        ? [...new Map(bMatch.map(b=>[b.id,b])).values()].reduce((s,b)=>s+Math.round(Number(b.montant)*100),0)/100
+        : bMatch.reduce((s,b)=>s+b.montant,0);
       if(!f.paye||Math.abs(tot-f.montant)>0.01){ f.montant=tot; f.paye=true; changed=true; }
     }
   }
@@ -3846,6 +3856,7 @@ async function autoRapproch(){
       'fixes','variables','chargesLissees','banque','caisse',
       'apprentissageRapprochements'
     ]);
+    if(emmaMicroFrame&&nomOngletComptaActif()==='fixes') renderFixes();
   }
 }
 
@@ -3914,6 +3925,11 @@ function goTab(name,el){
   else setEmmaNav('finances');
   popSelects();
   renderOngletCompta(name);
+  if(emmaMicroFrame&&name==='fixes'){
+    lancerAutoRapprochComptaSansDoublon().then(()=>{
+      if(nomOngletComptaActif()==='fixes') renderFixes();
+    });
+  }
 }
 
 function renderAll(){
@@ -4620,8 +4636,8 @@ function renderFixes(){
   let html='';
   for(const mois of ml){
     const rows=DB.fixes.filter(f=>f.mois===mois);
-    const tR=rows.reduce((s,f)=>s+f.montant,0);
-    const tP=rows.reduce((s,f)=>s+f.prev,0);
+    const tR=rows.reduce((s,f)=>s+(emmaMicroFrame?-Math.abs(Number(f.montant)||0):f.montant),0);
+    const tP=rows.reduce((s,f)=>s+(emmaMicroFrame?-Math.abs(Number(f.prev)||0):f.prev),0);
     const diff=tR-tP;
     html+=`<div class="fb"><div class="fh">
       <span>${mf(mois)}</span>
@@ -4631,7 +4647,8 @@ function renderFixes(){
       <th>Nom</th><th style="text-align:center">Payé</th>
       <th style="text-align:right">Réel</th><th style="text-align:right">Prévu</th><th style="text-align:right">Diff</th><th></th>
     </tr></thead><tbody>`;
-    for(const f of rows){
+    for(const original of rows){
+      const f=emmaMicroFrame?{...original,montant:-Math.abs(Number(original.montant)||0),prev:-Math.abs(Number(original.prev)||0)}:original;
       const d=f.montant-f.prev;
       html+=`<tr>
         <td style="font-weight:600">${f.nom}</td>
@@ -7806,6 +7823,7 @@ async function saveEntry(addAnother=false){
 
     } else if(mCtx==='fixes'){
       const t={id,mois:g('fMois'),nom:g('fNom'),montant:parseFloat(g('fMnt'))||0,prev:parseFloat(g('fPrev'))||0,paye:g('fPaye')==='1'};
+      if(emmaMicroFrame){t.montant=-Math.abs(t.montant);t.prev=-Math.abs(t.prev);}
       if(mEditId){ const i=DB.fixes.findIndex(x=>x.id===mEditId); DB.fixes[i]=t; }
       else DB.fixes.push(t);
       await saveEntry_fb('fixes',t);
