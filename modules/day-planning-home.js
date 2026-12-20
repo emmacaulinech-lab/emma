@@ -385,6 +385,38 @@ export function planDailyHomeBlocks(tasks,bounds,day){
   return {records,unplaced,rooms}
 }
 
+// Les identifiants d'origine restent stables, même après un changement de pièce ou de catégorie.
+export function allHomeCatalogTasks(rotation,timings,data={}){
+  data ||= {}
+  const entries=rotation.flatMap(([room,...groups],roomIndex)=>groups.flatMap((areas,type)=>areas.flatMap((group,index)=>{
+    const [area,...titles]=group.split('|')
+    const [interval,...durations]=timings[roomIndex][type][index]
+    return titles.map((title,i)=>{
+      const mode=type?'deep':'light'
+      const id=JSON.stringify([room,mode,area,title])
+      return {id,room,mode,area,title,duration:durations[i],interval,...data.edited?.[id],id}
+    })
+  })))
+  entries.push(...Object.values(data.added||{}))
+  return entries.filter(task=>!data.removed?.[task.id])
+}
+export function writeHomeCatalogTask(data,task,isNew=false){
+  if(isNew||data.added?.[task.id])(data.added||={})[task.id]=task
+  else (data.edited||={})[task.id]=task
+}
+function catalogAreaNames(data,room,tasks){
+  return [...new Set([...tasks.filter(task=>task.room===room).map(task=>task.area),...(data.categories?.[room]||[])])]
+}
+function catalogFrequency(interval){
+  const n=Number(interval)
+  if(!n)return 'En rotation'
+  if(n===1)return 'Tous les jours'
+  if(n===7)return 'Chaque semaine'
+  if(n===14)return 'Toutes les 2 semaines'
+  if(n===30)return 'Tous les 30 jours'
+  return 'Tous les '+n+' jours'
+}
+
 export function mountPlanningWorkspace(container, bridge) {
   const key = 'emma:planning-v1:' + bridge.uid
   let state
@@ -657,21 +689,9 @@ export function mountPlanningWorkspace(container, bridge) {
   }
 
   function roomCatalog(room, mode) {
-    const roomIndex=homeRotation.findIndex(item=>item[0]===room)
-    const entries=homeRotation[roomIndex].slice(1).flatMap((groups,type)=>groups.flatMap((group,index)=>{
-      const [area,...titles]=group.split('|')
-      const [interval,...durations]=homeTaskTimings[roomIndex][type][index]
-      return titles.map((title,i)=>{
-        const originalMode=type?'deep':'light'
-        const id=JSON.stringify([room,originalMode,area,title])
-        return {id,room,mode:originalMode,area,title,duration:durations[i],interval,...state.homeCatalog?.edited?.[id]}
-      })
-    }))
-    entries.push(...Object.values(state.homeCatalog?.added||{}).filter(task=>task.room===room))
     const groups=new Map()
-    for(const task of entries){
-      if(task.mode!==mode||state.homeCatalog?.removed?.[task.id]) continue
-      if(!groups.has(task.area)) groups.set(task.area,[])
+    for(const task of allHomeCatalogTasks(homeRotation,homeTaskTimings,state.homeCatalog).filter(task=>task.room===room&&task.mode===mode)){
+      if(!groups.has(task.area))groups.set(task.area,[])
       groups.get(task.area).push(task)
     }
     return [...groups].map(([area,tasks])=>({area,tasks}))
@@ -826,78 +846,201 @@ export function mountPlanningWorkspace(container, bridge) {
     })
   }
 
-  function showHomeCatalog(parent) {
-    const catalog=add(parent,'details','')
-    catalog.open=catalogOpen
-    catalog.ontoggle=()=>{if(catalog.isConnected) catalogOpen=catalog.open}
-    add(catalog,'summary','Toutes les tâches Maison')
+  function showHomeCatalog(parent){
+    const open=button(parent,'Toutes les tâches Maison',openHomeCatalog)
+    open.disabled=!rotationReady
+  }
+
+  function openHomeCatalog(){
+    if(!rotationReady||activePrompt||dailyPromptLoading||!bridge.isCurrent?.()||document.querySelector('dialog[open], #mainModal.open'))return
+    ensureChicStyle()
+    if(!document.getElementById('emma-home-catalog-style')){
+      const style=document.createElement('style');style.id='emma-home-catalog-style';style.textContent=".emma-catalog-dialog{box-sizing:border-box;width:min(1280px,96vw);max-width:96vw;max-height:92dvh;margin:auto;border:1px solid #d6a5b0;border-radius:22px;padding:0;background:linear-gradient(145deg,#fffafa,#faf1f3);color:#54283b;box-shadow:0 20px 70px #48283730;overflow:hidden;font:500 13px/1.35 'Nunito',sans-serif}\n.emma-catalog-dialog::backdrop{background:#49343b66;backdrop-filter:blur(3px)}\n.emma-catalog-layout{display:flex;flex-direction:column;max-height:91dvh;padding:20px;gap:12px}\n.emma-catalog-heading{position:relative;padding-right:40px}\n.emma-catalog-heading h2{margin:0;color:#b96f84;font:700 clamp(25px,3.8vw,40px)/1.1 'Cormorant Garamond',Georgia,serif}\n.emma-catalog-heading p{margin:3px 0 0;color:#6b5361;font-size:13px}\n.emma-catalog-close{position:absolute;right:0;top:0;background:transparent;border:none;color:#653c50;font:400 27px/1 sans-serif;cursor:pointer;padding:7px}\n.emma-catalog-content{display:grid;grid-template-columns:205px minmax(0,1fr) 270px;gap:12px;min-height:0;overflow:hidden}\n.emma-catalog-column{background:#ffffff80;border:1px solid #e8d5dc;border-radius:14px;min-width:0;overflow:auto;padding:12px}\n.emma-catalog-column h3{margin:0 0 10px;font:700 26px/1.1 'Cormorant Garamond',Georgia,serif;color:#682b43}\n.emma-catalog-room{display:flex;align-items:center;text-align:left;gap:9px;width:100%;border:1px solid transparent;border-radius:10px;padding:7px;margin:0 0 3px;background:transparent;color:#54283b;cursor:pointer;font:600 14px/1.25 'Nunito',sans-serif}\n.emma-catalog-room[aria-pressed=true]{border-color:color-mix(in srgb,var(--room) 65%,#fff);background:color-mix(in srgb,var(--room) 20%,#fff9f9)}\n.emma-catalog-room:hover{background:#f9edf1}\n.emma-catalog-room .chic-icon{width:39px;height:39px}\n.emma-catalog-room-label{display:grid;gap:1px;flex:1}\n.emma-catalog-room-label strong{font:700 19px/1.1 'Cormorant Garamond',Georgia,serif}\n.emma-catalog-room-label small{color:#79646c;font-size:11px}\n.emma-catalog-main-head{display:flex;align-items:center;gap:10px;margin-bottom:9px}\n.emma-catalog-main-head h3{margin:0}\n.emma-catalog-toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}\n.emma-catalog-button{border:1px solid #dcb6c2;border-radius:9px;padding:7px 10px;background:#fff9fa;color:#8c435e;font:700 12px/1.25 'Nunito',sans-serif;cursor:pointer}\n.emma-catalog-button.primary,.emma-catalog-button[aria-pressed=true]{background:linear-gradient(135deg,#d791a0,#b9647d);color:white;border-color:#c77a8f}\n.emma-catalog-button:focus-visible,.emma-catalog-room:focus-visible,.emma-catalog-icon-btn:focus-visible{outline:2px solid #aa637e;outline-offset:2px}\n.emma-catalog-search{flex:1;min-width:130px;max-width:100%;padding:8px 10px;border:1px solid #e2cbd4;background:#fffafb;border-radius:9px;color:#54283b;font:inherit}\n.emma-catalog-group{border:1px solid #e8d8dd;border-radius:11px;margin:0 0 10px;overflow:visible}\n.emma-catalog-group-head{display:flex;align-items:center;justify-content:space-between;gap:8px;background:color-mix(in srgb,var(--room) 18%,#fff8f8);padding:7px 9px}\n.emma-catalog-group-head h4{margin:0;font:700 21px/1.2 'Cormorant Garamond',Georgia,serif;color:#682b43}\n.emma-catalog-group-head details{position:relative;margin:0}\n.emma-catalog-group-head summary{list-style:none;cursor:pointer;font-weight:800;padding:0 5px}\n.emma-catalog-group-head summary::-webkit-details-marker{display:none}\n.emma-catalog-group-menu{position:absolute;right:0;z-index:3;display:grid;gap:5px;width:176px;padding:6px;background:#fff9fa;border:1px solid #e3c9d1;border-radius:9px;box-shadow:0 7px 16px #53273a18}\n.emma-catalog-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px}\n.emma-catalog-table th,.emma-catalog-table td{text-align:left;padding:7px 6px;border-bottom:1px solid #eedfe4;vertical-align:middle;overflow-wrap:anywhere}\n.emma-catalog-table th{color:#7b626e;font-size:11px;font-weight:700}\n.emma-catalog-table th:nth-child(2){width:60px}\n.emma-catalog-table th:nth-child(3){width:117px}\n.emma-catalog-table th:last-child{width:68px}\n.emma-catalog-table tbody tr:last-child td{border-bottom:0}\n.emma-catalog-table tbody tr[data-selected]{background:#f7dce4a0}\n.emma-catalog-table td:last-child{white-space:nowrap;overflow-wrap:normal}\n.emma-catalog-frequency{display:inline-block;background:#f3e3e8;border-radius:12px;color:#744357;font-size:11px;padding:3px 6px}\n.emma-catalog-icon-btn{border:0;background:transparent;color:#86465e;cursor:pointer;font-size:17px;padding:2px 6px;border-radius:5px}\n.emma-catalog-icon-btn:hover{background:#f6dce5}\n.emma-catalog-field{display:grid;gap:5px;margin:11px 0;color:#694354;font-weight:700;font-size:12px}\n.emma-catalog-field[hidden]{display:none!important}\n.emma-catalog-field :is(input,select){box-sizing:border-box;min-width:0;width:100%;padding:9px 10px;border-radius:9px;border:1px solid #e2cbd4;background:#fffafb;color:#54283b;font:500 13px 'Nunito',sans-serif}\n.emma-catalog-editor-actions{display:flex;gap:7px;margin-top:18px;flex-wrap:wrap}\n.emma-catalog-editor-actions .primary{flex:1}\n.emma-catalog-feedback{margin:8px 0;color:#ad526c;font-size:12px}\n.emma-catalog-note{margin:0;padding-top:8px;border-top:1px solid #e9d8df;color:#806774;font-size:12px}\n@media(max-width:900px){.emma-catalog-content{grid-template-columns:155px minmax(0,1fr);overflow:auto}.emma-catalog-editor{grid-column:2}.emma-catalog-list,.emma-catalog-room-pane{max-height:48dvh}.emma-catalog-editor{max-height:none}.emma-catalog-layout{overflow:auto}}\n@media(max-width:600px){.emma-catalog-layout{padding:10px;gap:8px}.emma-catalog-content{display:flex;flex-direction:column;gap:8px;overflow:auto}.emma-catalog-room-pane{display:flex;overflow-x:auto;gap:5px;max-height:none;flex:none;padding:6px}.emma-catalog-room-pane h3{display:none}.emma-catalog-room{flex:none;width:auto;padding:4px 6px;font-size:11px}.emma-catalog-room .chic-icon{width:29px;height:29px}.emma-catalog-room-label strong{font-size:15px}.emma-catalog-room-label small{font-size:10px}.emma-catalog-list{max-height:none;overflow:visible}.emma-catalog-table th:nth-child(2){width:45px}.emma-catalog-table th:nth-child(3){width:82px}.emma-catalog-table th:last-child{width:53px}.emma-catalog-table th,.emma-catalog-table td{padding:6px 3px;font-size:11px}.emma-catalog-icon-btn{padding:2px 4px;font-size:15px}.emma-catalog-frequency{font-size:10px}.emma-catalog-editor{overflow:visible}.emma-catalog-heading p{font-size:11px}.emma-catalog-main-head .chic-icon{width:32px;height:32px}}";document.head.append(style)
+    }
+    const rooms=homeRotation.map(([room])=>room)
+    let room=rooms[0],mode='all',search='',editing=null
+    const dialog=add(document.body,'dialog','');dialog.className='emma-catalog-dialog'
+    dialog.setAttribute('aria-labelledby','emma-catalog-title')
+    const layout=add(dialog,'div','');layout.className='emma-catalog-layout'
+    const head=add(layout,'header','');head.className='emma-catalog-heading'
+    const title=add(head,'h2','Toutes les tâches Maison');title.id='emma-catalog-title'
+    add(head,'p','Organise tes tâches par pièce, catégorie et fréquence.')
+    const close=button(head,'×',()=>closePlanningPrompt());close.className='emma-catalog-close';close.setAttribute('aria-label','Fermer')
+    const content=add(layout,'div','');content.className='emma-catalog-content'
+    const nav=add(content,'nav','');nav.className='emma-catalog-column emma-catalog-room-pane';nav.setAttribute('aria-label','Pièces')
+    const main=add(content,'section','');main.className='emma-catalog-column emma-catalog-list'
+    const editor=add(content,'section','');editor.className='emma-catalog-column emma-catalog-editor'
+    const note=add(layout,'p','Les modifications s’appliquent aux prochaines suggestions. Les tâches déjà planifiées et réalisées sont conservées.');note.className='emma-catalog-note'
+    const snapshot=()=>allHomeCatalogTasks(homeRotation,homeTaskTimings,state.homeCatalog)
+    const areasFor=where=>catalogAreaNames(state.homeCatalog||{},where,snapshot())
     const update=change=>{
-      state.homeCatalog ||= {added:{},removed:{}}
+      if(!bridge.isCurrent?.())return false
+      state.homeCatalog||={}
       change(state.homeCatalog)
       state.homeCatalog.revision=crypto.randomUUID()
-      save()
-      render()
+      save();render();return true
     }
-    for(const [room] of homeRotation){
-      const section=add(catalog,'details','')
-      section.open=catalogRooms.has(room)
-      section.ontoggle=()=>{
-        if(!section.isConnected) return
-        if(section.open) catalogRooms.add(room)
-        else catalogRooms.delete(room)
+    const action=(parent,text,fn,primary=false)=>{
+      const node=button(parent,text,fn);node.className='emma-catalog-button'+(primary?' primary':'');return node
+    }
+    const pickRoom=where=>{room=where;mode='all';search='';editing=null;draw()}
+    const selectEdit=item=>{editing=item;drawList();drawEditor();if(innerWidth<=900)editor.scrollIntoView({block:'nearest',behavior:'smooth'})}
+    const newTask=area=>selectEdit({kind:'task',task:{room,area:area||areasFor(room)[0]||'',title:'',duration:5,interval:1,mode:mode==='deep'?'deep':'light'}})
+    const newCategory=()=>selectEdit({kind:'category',room,area:''})
+    const clearEdit=()=>{editing=null;drawList();drawEditor()}
+    function drawNav(){
+      nav.replaceChildren();add(nav,'h3','Pièces')
+      const tasks=snapshot()
+      for(const where of rooms){
+        const row=button(nav,'',()=>pickRoom(where));row.className='emma-catalog-room';row.setAttribute('aria-pressed',String(where===room));row.style.setProperty('--room',cardRoomColors[where]||'#b58c9f')
+        chicIcon(row,{room:where,title:where})
+        const label=add(row,'span','');label.className='emma-catalog-room-label';add(label,'strong',where)
+        const n=tasks.filter(task=>task.room===where).length;add(label,'small',n+' tâche'+(n===1?'':'s'))
       }
-      add(section,'summary',room)
-      const taskForm=(parent,existing,initialMode='light')=>{
-        const form=add(parent,'details','')
-        add(form,'summary',existing?'Modifier':'Ajouter une tâche')
-        const area=input(form,'Zone','text',existing?.area||'')
-        const title=input(form,'Tâche','text',existing?.title||'')
-        const modeLabel=add(form,'label','Jour de planification ')
-        const mode=add(modeLabel,'select','')
-        add(mode,'option','Jour travaillé · léger').value='light'
-        add(mode,'option','Jour off · nettoyage de fond').value='deep'
-        mode.value=existing?.mode||initialMode
-        const duration=input(form,'Durée active en minutes','number',String(existing?.duration||5))
-        const interval=input(form,'Intervalle minimum en jours (0 = rotation)','number',String(existing?.interval??0))
-        const feedback=add(form,'p','')
-        feedback.setAttribute('role','status')
-        button(form,'Enregistrer la tâche',()=>{
-          const minutes=Number(duration.value),days=Number(interval.value)
-          if(!area.value.trim()||!title.value.trim()||!Number.isInteger(minutes)||minutes<1||minutes>120||
-            !Number.isInteger(days)||days<0||days>365){
-            feedback.textContent='Renseigne la zone, la tâche, une durée de 1 à 120 minutes et un intervalle de 0 à 365 jours.'
-            return
-          }
-          const id=existing?.id||crypto.randomUUID()
-          const task={id,room,area:area.value.trim(),title:title.value.trim(),mode:mode.value,duration:minutes,interval:days}
-          update(data=>{
-            if(!existing||data.added?.[id]) (data.added||={})[id]=task
-            else (data.edited||={})[id]=task
-          })
-        })
+    }
+    let list
+    function drawMain(){
+      main.replaceChildren();main.style.setProperty('--room',cardRoomColors[room]||'#b58c9f')
+      const heading=add(main,'div','');heading.className='emma-catalog-main-head';chicIcon(heading,{room,title:room});add(heading,'h3',room)
+      const filters=add(main,'div','');filters.className='emma-catalog-toolbar'
+      for(const [key,label] of [['all','Toutes'],['light','Rangement léger'],['deep','Nettoyage de fond']]){
+        const chip=action(filters,label,()=>{mode=key;drawMain()});chip.setAttribute('aria-pressed',String(key===mode))
       }
-      taskForm(section)
-      for(const [mode,label] of [['light','Rangement léger'],['deep','Nettoyage de fond']]){
-        add(section,'h4',label)
-        for(const group of roomCatalog(room,mode)){
-          add(section,'strong',group.area)
-          const list=add(section,'ul','')
-          for(const task of group.tasks){
-            const row=add(list,'li',task.title+' · '+task.duration+' min · '+
-              (mode==='deep'?'Jours off':'Jours travaillés')+(task.interval?' · au moins '+task.interval+' jours entre deux passages':' · en rotation'))
-            taskForm(row,task,mode)
-            button(row,'Supprimer',()=>{
-              if(!confirm('Retirer « '+task.title+' » du catalogue et du planning à venir ?')) return
-              update(data=>{
-                (data.removed||={})[task.id]=true
-                state.bookings=state.bookings.filter(item=>item.date<today||item.done||
-                  item.catalogId!==task.id&&!(item.homeRotation&&item.room===room&&item.area===group.area&&item.title===task.title))
-              })
-            })
-          }
+      const tools=add(main,'div','');tools.className='emma-catalog-toolbar'
+      const input=add(tools,'input','');input.type='search';input.className='emma-catalog-search';input.placeholder='Rechercher une tâche';input.setAttribute('aria-label','Rechercher une tâche');input.value=search
+      input.oninput=()=>{search=input.value;drawList()}
+      action(tools,'+ Ajouter une tâche',()=>newTask(),true)
+      action(tools,'+ Ajouter une catégorie',newCategory)
+      list=add(main,'div','');drawList()
+    }
+    function deleteTasks(tasks,label,category){
+      if(!confirm('Supprimer '+label+' de la bibliothèque ? Les tâches déjà planifiées et réalisées seront conservées.'))return
+      if(!update(data=>{
+        for(const task of tasks)(data.removed||={})[task.id]=true
+        if(category){
+          data.categories||={}
+          data.categories[category.room]=(data.categories[category.room]||[]).filter(area=>area!==category.area)
+        }
+      }))return
+      editing=null;draw()
+    }
+    function drawList(){
+      if(!list)return
+      list.replaceChildren()
+      const tasks=snapshot().filter(task=>task.room===room)
+      const term=homeTaskName(search)
+      const groups=areasFor(room)
+      let visible=0
+      for(const area of groups){
+        const all=tasks.filter(task=>task.area===area)
+        const matches=all.filter(task=>(mode==='all'||task.mode===mode)&&(!term||homeTaskName(task.title+' '+task.area).includes(term)))
+        if(!matches.length&&(term||mode!=='all'))continue
+        const group=add(list,'section','');group.className='emma-catalog-group';visible++
+        const top=add(group,'header','');top.className='emma-catalog-group-head'
+        add(top,'h4',area)
+        const menu=add(top,'details','');const summary=add(menu,'summary','⋯');summary.setAttribute('aria-label','Options de '+area)
+        const options=add(menu,'div','');options.className='emma-catalog-group-menu'
+        action(options,'Ajouter une tâche',()=>newTask(area))
+        action(options,'Modifier la catégorie',()=>selectEdit({kind:'category',room,area}))
+        action(options,'Supprimer la catégorie',()=>deleteTasks(all,'« '+area+' » et ses '+all.length+' tâche(s)',{room,area}))
+        if(!matches.length){const empty=add(group,'p','Aucune tâche dans cette catégorie.');empty.style.padding='0 9px';continue}
+        const table=add(group,'table','');table.className='emma-catalog-table'
+        const header=add(add(table,'thead',''),'tr','')
+        for(const heading of ['Tâche','Durée','Fréquence','Actions'])add(header,'th',heading)
+        const body=add(table,'tbody','')
+        for(const task of matches){
+          const row=add(body,'tr','')
+          if(editing?.kind==='task'&&editing.task.id===task.id)row.dataset.selected=''
+          const name=add(row,'td',task.title)
+          name.title=task.mode==='deep'?'Nettoyage de fond':'Rangement léger'
+          add(row,'td',task.duration+' min')
+          const freq=add(row,'td','');add(freq,'span',catalogFrequency(task.interval)).className='emma-catalog-frequency'
+          const actions=add(row,'td','')
+          const edit=button(actions,'✎',()=>selectEdit({kind:'task',task}));edit.className='emma-catalog-icon-btn';edit.setAttribute('aria-label','Modifier '+task.title);edit.title='Modifier'
+          const del=button(actions,'🗑︎',()=>deleteTasks([task],'« '+task.title+' »'));del.className='emma-catalog-icon-btn';del.setAttribute('aria-label','Supprimer '+task.title);del.title='Supprimer'
         }
       }
+      if(!visible)add(list,'p',term?'Aucune tâche trouvée.':'Aucune tâche dans cette vue.')
     }
+    function field(parent,label,type,value,choices){
+      const wrap=add(parent,'label','');wrap.className='emma-catalog-field';add(wrap,'span',label)
+      const node=add(wrap,choices?'select':'input','')
+      if(choices)for(const [id,text] of choices)add(node,'option',text).value=id
+      else node.type=type
+      node.value=String(value??'')
+      return node
+    }
+    function drawEditor(){
+      editor.replaceChildren()
+      if(!editing){add(editor,'h3','Gérer la bibliothèque');add(editor,'p','Sélectionne une tâche pour la modifier, ou ajoute une tâche ou une catégorie.');return}
+      const item=editing
+      const isCategory=item.kind==='category'
+      const existing=isCategory?Boolean(item.area):Boolean(item.task.id)
+      add(editor,'h3',existing?(isCategory?'Modifier la catégorie':'Modifier la tâche'):(isCategory?'Ajouter une catégorie':'Ajouter une tâche'))
+      const form=add(editor,'form','')
+      const name=field(form,isCategory?'Nom de la catégorie':'Nom de la tâche','text',isCategory?item.area:item.task.title)
+      name.required=true;name.maxLength=140
+      const where=field(form,'Pièce','',isCategory?item.room:item.task.room,rooms.map(name=>[name,name]))
+      let category,duration,frequency,customFrequency,type
+      const fillCategories=(preferred)=>{
+        category.replaceChildren()
+        const areas=areasFor(where.value)
+        if(preferred&&!areas.includes(preferred))areas.push(preferred)
+        for(const area of areas)add(category,'option',area).value=area
+        add(category,'option','＋ Nouvelle catégorie…').value='__new__'
+        category.value=preferred&&areas.includes(preferred)?preferred:areas[0]||'__new__'
+      }
+      let custom
+      if(!isCategory){
+        category=field(form,'Catégorie','','',[])
+        fillCategories(item.task.area)
+        custom=field(form,'Nom de la nouvelle catégorie','text','')
+        const toggle=()=>{custom.parentElement.hidden=category.value!=='__new__';custom.required=category.value==='__new__'}
+        category.onchange=toggle;where.onchange=()=>{fillCategories('');toggle()};toggle()
+        duration=field(form,'Durée (min)','number',item.task.duration);duration.min=1;duration.max=120;duration.step=1;duration.required=true
+        const presets=[0,1,2,3,7,14,21,30,60,90,365]
+        const currentInterval=Number(item.task.interval)||0
+        frequency=field(form,'Fréquence','',presets.includes(currentInterval)?String(currentInterval):'custom',[...presets.map(days=>[String(days),catalogFrequency(days)]),['custom','Autre fréquence…']])
+        customFrequency=field(form,'Intervalle personnalisé (jours)','number',currentInterval||1);customFrequency.min=1;customFrequency.max=365;customFrequency.step=1
+        const toggleFrequency=()=>{customFrequency.parentElement.hidden=frequency.value!=='custom';customFrequency.required=frequency.value==='custom'}
+        frequency.onchange=toggleFrequency;toggleFrequency()
+        type=field(form,'Type','',item.task.mode,[['light','Rangement léger'],['deep','Nettoyage de fond']])
+      }
+      const feedback=add(form,'p','');feedback.className='emma-catalog-feedback';feedback.setAttribute('role','status')
+      const actions=add(form,'div','');actions.className='emma-catalog-editor-actions'
+      const submit=action(actions,'Enregistrer',()=>{},true);submit.type='submit';submit.onclick=null
+      action(actions,'Annuler',clearEdit)
+      form.onsubmit=event=>{
+        event.preventDefault()
+        const value=name.value.trim(),destination=where.value
+        if(!rooms.includes(destination)||!value){feedback.textContent='Renseigne un nom et une pièce.';return}
+        if(isCategory){
+          const same=item.room===destination&&item.area===value
+          if(!same&&areasFor(destination).includes(value)){feedback.textContent='Cette catégorie existe déjà dans cette pièce.';return}
+          const affected=existing?snapshot().filter(task=>task.room===item.room&&task.area===item.area):[]
+          if(!update(data=>{
+            data.categories||={}
+            if(existing)data.categories[item.room]=(data.categories[item.room]||[]).filter(area=>area!==item.area)
+            data.categories[destination]=[...new Set([...(data.categories[destination]||[]),value])]
+            for(const task of affected)writeHomeCatalogTask(data,{...task,room:destination,area:value})
+          }))return
+        }else{
+          const area=category.value==='__new__'?custom.value.trim():category.value
+          const minutes=Number(duration.value),days=Number(frequency.value==='custom'?customFrequency.value:frequency.value)
+          if(!area||!Number.isInteger(minutes)||minutes<1||minutes>120||!Number.isInteger(days)||days<0||days>365){feedback.textContent='Indique une catégorie, une durée de 1 à 120 min et une fréquence de 0 à 365 jours.';return}
+          const duplicate=snapshot().some(task=>task.id!==item.task.id&&task.room===destination&&task.area===area&&homeTaskName(task.title)===homeTaskName(value))
+          if(duplicate){feedback.textContent='Cette tâche existe déjà dans cette catégorie.';return}
+          const task={id:item.task.id||crypto.randomUUID(),room:destination,area,title:value,duration:minutes,interval:days,mode:type.value}
+          if(!update(data=>{writeHomeCatalogTask(data,task,!existing);data.categories||={};data.categories[destination]=[...new Set([...(data.categories[destination]||[]),area])] }))return
+        }
+        room=destination;mode='all';search='';editing=null;draw()
+      }
+    }
+    function draw(){drawNav();drawMain();drawEditor()}
+    draw()
+    dialog.oncancel=event=>{event.preventDefault();closePlanningPrompt()}
+    activePrompt=dialog
+    try{dialog.showModal()}catch{closePlanningPrompt()}
   }
 
   function renderHomeReport(parent, task) {
@@ -2036,7 +2179,7 @@ export function mountPlanningWorkspace(container, bridge) {
       })
       const proposals=[...personal,...home,...robots]
       for(const task of current.settings.replanTasks||[]){
-        if(checks[task.title]||dateOnly(state.completed[task.id])===day||
+        if(state.homeCatalog?.removed?.[task.id]||checks[task.title]||dateOnly(state.completed[task.id])===day||
           state.bookings.some(row=>(row.date===day||row.done&&dateOnly(row.completedAt)===day)&&
             (sameDailyTask(row,task)||row.careKey&&row.careKey===task.careKey)))continue
         if(!proposals.some(row=>sameDailyTask(row,task)||row.careKey&&row.careKey===task.careKey&&homeTaskName(row.title)===homeTaskName(task.title)))proposals.push(task)
