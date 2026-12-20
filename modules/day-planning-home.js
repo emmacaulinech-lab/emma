@@ -141,7 +141,8 @@ function addAppleReminder(root, title, day, start) {
 }
 
 function bookingTaskId(task) {
-  return task.id === 'linge' && task.title === laundryCycle[1] ? hangLaundryId : task.id
+  const id=task.catalogId||task.id
+  return id === 'linge' && task.title === laundryCycle[1] ? hangLaundryId : id
 }
 
 function minutes(value) {
@@ -331,6 +332,21 @@ export function dailyHomeSuggestions(catalog,bookings,completed,journal,day,off)
     result.push({...task,duration:Number(task.duration),score,priority:missed||overdue>0||frequency===1?'Prioritaire':'À faire'})
   }
   return result.sort((a,b)=>b.score-a.score||a.room.localeCompare(b.room,'fr')||a.title.localeCompare(b.title,'fr'))
+}
+
+// Conserver une suggestion de chaque tâche retirée, y compris les ajouts manuels.
+export function resetDailyPlanning(bookings,previous,day){
+  const removed=bookings.filter(item=>item.date===day&&!item.done&&!item.extraHome&&!item.appointmentIds?.length&&!item.rendezVous)
+  const removedSet=new Set(removed)
+  const drafts=[...(previous||[])]
+  for(const item of removed){
+    const duration=Number(item.duration)||Number(item.end)-Number(item.start)
+    if(!item.title||!Number.isFinite(duration)||duration<=0)continue
+    const task={id:item.catalogId||item.id,room:item.room||'Perso',area:item.area||'À replanifier',title:item.title,duration,
+      priority:'Prioritaire',...(item.careKey?{careKey:item.careKey}:{}),...(item.sport?{sport:item.sport}:{})}
+    if(!drafts.some(row=>sameDailyTask(row,task)))drafts.push(task)
+  }
+  return {bookings:bookings.filter(item=>!removedSet.has(item)),drafts,count:removed.length}
 }
 
 export function planDailyHomeBlocks(tasks,bounds,day){
@@ -1500,7 +1516,7 @@ export function mountPlanningWorkspace(container, bridge) {
         if (id === hangLaundryId) {
           state.laundry = 2
           delete state.pending.linge
-        } else if (block.id === 'linge') {
+        } else if (id === 'linge') {
           const startsWash = block.title === laundryCycle[0]
           state.laundry = startsWash ? 1 : (state.laundry + 1) % 4
           if (startsWash) scheduleHangLaundry(now)
@@ -1755,6 +1771,8 @@ export function mountPlanningWorkspace(container, bridge) {
     if(date===today){
       const daily=button(navigation,'Tâches du jour',openDailyHomePrompt)
       daily.disabled=!rotationReady
+      const reset=button(menu,'Refaire mon planning du jour',resetTodayPlanning)
+      reset.disabled=!rotationReady
     }
     if(date>=today){
       const extra=button(navigation,extraHomeOpen?'Fermer le choix des tâches':'+ Ajouter un bloc',()=>{
@@ -1876,6 +1894,25 @@ export function mountPlanningWorkspace(container, bridge) {
   }
 
 
+  function resetTodayPlanning(){
+    if(!rotationReady||activePrompt||dailyPromptLoading||!bridge.isCurrent?.())return
+    const day=new Date().toLocaleDateString('sv-SE')
+    if(day!==today){today=day;date=day;render();return}
+    const settings=dayState(day)
+    const result=resetDailyPlanning(state.bookings,settings.replanTasks,day)
+    if(result.count&&!confirm('Retirer les '+result.count+' tâche'+(result.count===1?'':'s')+' non réalisée'+(result.count===1?'':'s')+' du planning d’aujourd’hui ? Elles seront reproposées. Les rendez-vous et les tâches terminées restent inchangés.'))return
+    state.bookings=result.bookings
+    settings.replanTasks=result.drafts
+    delete settings.dailySelectionPromptSeen
+    freeTimeOpen=false
+    extraHomeOpen=false
+    date=day
+    viewMode='day'
+    save()
+    render()
+    openDailyHomePrompt()
+  }
+
   function openDailyHomePrompt(){
     if(!rotationReady||activePrompt||dailyPromptLoading||!bridge.isCurrent?.()||document.querySelector('dialog[open], #mainModal.open')) return false
     dailyPromptLoading=true
@@ -1923,7 +1960,14 @@ export function mountPlanningWorkspace(container, bridge) {
         return checks[title]||state.bookings.some(row=>row.date===day&&row.catalogId===id)?[]:
           [{id,room,area:'Roborock',title,duration:2,preferredStart:start,priority:'À faire'}]
       })
-      return [...personal,...home,...robots]
+      const proposals=[...personal,...home,...robots]
+      for(const task of current.settings.replanTasks||[]){
+        if(checks[task.title]||dateOnly(state.completed[task.id])===day||
+          state.bookings.some(row=>(row.date===day||row.done&&dateOnly(row.completedAt)===day)&&
+            (sameDailyTask(row,task)||row.careKey&&row.careKey===task.careKey)))continue
+        if(!proposals.some(row=>sameDailyTask(row,task)||row.careKey&&row.careKey===task.careKey&&homeTaskName(row.title)===homeTaskName(task.title)))proposals.push(task)
+      }
+      return proposals
     }
     const tasks=candidates()
     const selected=new Set()
