@@ -411,6 +411,30 @@
     if(vatField) vatField.disabled=true;
     const royaltyField=document.getElementById('pRedev');
     if(royaltyField) royaltyField.disabled=true;
+    // Le tableau de bord n'a plus de champ agenda-date dans son HTML.
+    // Conserver la vraie date dans la Micro pour les encaissements et le journal.
+    const todayAgenda=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
+    let agendaDate=document.getElementById('agenda-date');
+    if(!agendaDate){
+      agendaDate=document.createElement('input');
+      agendaDate.id='agenda-date';
+      agendaDate.type='date';
+      agendaDate.readOnly=true;
+      agendaDate.setAttribute('aria-label','Date de l’agenda Planity');
+      agendaDate.style.cssText='font-size:11px;max-width:130px;color:var(--mut);border:1px solid var(--brd);border-radius:8px;padding:4px';
+      const header=document.getElementById('agenda-widget')?.previousElementSibling;
+      if(header) header.children[0]?.after(agendaDate);
+      if(!agendaDate.isConnected){agendaDate.hidden=true;app.append(agendaDate);}
+    }
+    agendaDate.value=todayAgenda();
+    const originalImporterPlanity=importerPlanity;
+    importerPlanity=async function(event){
+      if(!event.target.files?.length) return;
+      const previousDate=agendaDate.value,previousData=agendaData;
+      agendaDate.value=todayAgenda();
+      try{return await originalImporterPlanity.apply(this,arguments);}
+      finally{if(agendaData===previousData) agendaDate.value=previousDate;}
+    };
     const agendaReference=owner.collection('modules').doc('micro-agenda');
     try{
       const snapshot=await agendaReference.get();
@@ -418,7 +442,7 @@
       if(saved){
         const {date,data}=JSON.parse(saved);
         agendaData=data;
-        if(date) document.getElementById('agenda-date').value=date;
+        if(/^\d{4}-\d{2}-\d{2}$/.test(date||'')) agendaDate.value=date;
       }else if(agendaData?.length){
         const date=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Paris'});
         await db.runTransaction(async transaction=>{
