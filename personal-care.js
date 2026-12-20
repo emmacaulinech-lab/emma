@@ -1275,7 +1275,7 @@
     const routines=state.routines.filter(item=>item.date===day).slice().reverse();
     const suggestions=Object.entries(careTypes).flatMap(([key,item])=>{
       const dates=state.careLog.filter(log=>log.key===key&&log.date<=day).map(log=>log.date).sort().slice(-7);
-      if(!dates.length) return [];
+      if(!dates.length) return [{key,variants:item.variants}];
       const toDay=value=>Date.parse(value)/86400000;
       const gaps=dates.slice(1).map((date,index)=>toDay(date)-toDay(dates[index])).filter(gap=>gap>0);
       const rhythm=gaps.length?Math.max(1,Math.round(gaps.reduce((a,b)=>a+b,0)/gaps.length)):item.initial;
