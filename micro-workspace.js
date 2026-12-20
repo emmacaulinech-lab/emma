@@ -295,8 +295,9 @@
     }
   };
 
-  const prestationEncaissee=row=>(!row.typeCaisse||row.typeCaisse==='prestation')
-    && row.horsRedevance!==true && row.montant>0
+  const prestationSoumise=row=>(!row.typeCaisse||row.typeCaisse==='prestation')
+    && row.horsRedevance!==true && row.montant>0;
+  const prestationEncaissee=row=>prestationSoumise(row)
     && (row.paye===true||row.rapprocheBanque===true
       || (row.reglement==='ESP'&&row.depose===true)
       || (row.reglement==='CHQ'&&row.chqDepose===true));
@@ -307,7 +308,65 @@
   redevDeposee=rows=>baseRedevanceMicro(rows.filter(row=>prestationEncaissee(row)
     && (['CHQ','VIR','PLANITY',sasMode].includes(row.reglement)
       || (row.reglement==='ESP'&&row.depose===true))))*PARAMS.redev;
-  redevDue=rows=>baseRedevanceMicro(rows.filter(prestationEncaissee))*PARAMS.redev;
+  const modesMicro=['ESP','VIR','CHQ','PLANITY'];
+  const arrondiRedev=value=>Math.round((value+Number.EPSILON)*100)/100;
+  const redevanceMicroDue=rows=>{
+    // Reprendre le calcul CA NET SOCIÉTÉ du récap, sur les prestations soumises uniquement.
+    const eligible=rows.filter(prestationSoumise);
+    const total=items=>items.reduce((sum,row)=>sum+Number(row.montant),0);
+    const nonCash=['VIR','CHQ','PLANITY'];
+    let net=total(eligible.filter(row=>nonCash.includes(row.reglement)))+
+      total(eligible.filter(row=>row.reglement==='ESP'&&row.praticien===''));
+    for(const practitioner of ['MARIE','GIULIA']){
+      const own=eligible.filter(row=>row.praticien===practitioner);
+      const sas=total(own.filter(row=>row.reglement===sasMode));
+      const cash=total(own)*Number(PARAMS.tauxSoc)-total(own.filter(row=>nonCash.includes(row.reglement)))-sas;
+      net+=sas?Math.max(0,cash):cash;
+    }
+    return arrondiRedev(net*PARAMS.redev);
+  };
+  const redevanceSasDue=rows=>arrondiRedev(baseRedevanceMicro(rows.filter(row=>prestationSoumise(row)&&row.reglement===sasMode))*PARAMS.redev);
+  redevDue=rows=>redevanceMicroDue(rows)+redevanceSasDue(rows);
+
+  // Le CA des prestations Micro et les acomptes encaissés par la SAS restent distincts.
+  // Les ventes de produits et les revenus administratifs ne sont pas soumis.
+  const recapRedevanceOriginal=renderRecap;
+  renderRecap=function(){
+    const result=recapRedevanceOriginal.apply(this,arguments);
+    for(const card of document.querySelectorAll('#recapC .card')){
+      const month=card.querySelector('[onclick^="openSemaine"]')?.getAttribute('onclick')?.match(/openSemaine\('([0-9-]+)'/)?.[1];
+      if(!month)continue;
+      const [year,index]=month.split('-').map(Number),weeks=semainesDuMois(year,index);
+      const table=card.querySelector('tbody');
+      if(!table)continue;
+      const find=label=>[...table.rows].find(row=>row.cells[0]?.textContent.includes(label));
+      const due=find('Total redevance due'),dep=find('Redevance déposée'),gap=find('Écart redevance');
+      if(!due||!dep||!gap)continue;
+      const buckets=weeks.map(w=>DB.caisse.filter(row=>inSem(row.date,year,index,w.s,w.e)));
+      const microDue=buckets.map(redevanceMicroDue);
+      const microDep=buckets.map(rows=>arrondiRedev(redevDeposee(rows.filter(row=>modesMicro.includes(row.reglement)))));
+      const sasDue=buckets.map((rows,i)=>arrondiRedev(redevanceSasDue(rows)+redevanceAcomptesSas(date=>inSem(date,year,index,weeks[i].s,weeks[i].e))));
+      const microGap=microDue.map((value,i)=>arrondiRedev(value-microDep[i]));
+      const sum=values=>arrondiRedev(values.reduce((total,value)=>total+value,0));
+      const fill=(row,label,values,description)=>{
+        row.cells[0].textContent=label;
+        [...values,sum(values)].forEach((value,i)=>{
+          const cell=row.cells[i+1];if(!cell)return;
+          cell.textContent=fa(value);cell.title=description;
+          cell.removeAttribute('onclick');
+          cell.style.color=Math.abs(value)<.005?'var(--mut)':value<0?'var(--dep)':'var(--rec)';
+        });
+      };
+      fill(dep,'→ Redevance Micro déposée',microDep,'Prestations Micro déposées, hors acomptes SAS');
+      fill(gap,'→ Écart redevance Micro',microGap,'Redevance Micro due moins redevance Micro déposée');
+      fill(due,'💰 Total redevance Micro due',microDue,'10 % (ou taux paramétré) du CA net des prestations Micro, hors produits et administratif');
+      const sas=due.cloneNode(true);due.after(sas);
+      fill(sas,'→ Redevance acomptes SAS',sasDue,'Acomptes encaissés par la SAS, hors CA Micro');
+      const combined=due.cloneNode(true);sas.after(combined);
+      fill(combined,'💰 Total redevance Micro + SAS',microDue.map((value,i)=>arrondiRedev(value+sasDue[i])),'Redevance totale due, Micro et acomptes SAS réunis');
+    }
+    return result;
+  };
 
   function modelesDeCharges(rows,table,month){
     const sourceMonth=rows.map(row=>row.mois).filter(value=>/^\d{4}-\d{2}$/.test(value)).sort().at(-1);
