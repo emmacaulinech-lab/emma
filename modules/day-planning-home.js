@@ -303,6 +303,59 @@ export function choosePlanningPrompt(minute, blocks, hasMeal) {
   return block ? { block } : null
 }
 
+
+const homeTaskName = value => String(value||'').trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('fr')
+const sameDailyTask=(row,task)=>row.catalogId===task.id||row.id===task.id||
+  (row.room===task.room&&homeTaskName(row.title)===homeTaskName(task.title)&&(!row.area||row.area===task.area))
+const dateOnly=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}/.test(value)?value.slice(0,10):''
+const daysBetween=(a,b)=>Math.round((Date.parse(b+'T12:00:00Z')-Date.parse(a+'T12:00:00Z'))/86400000)
+
+export function dailyHomeSuggestions(catalog,bookings,completed,journal,day,off){
+  const legacy=(journal?.zones||[]).flatMap(zone=>(zone.actions||[]).flatMap(action=>action.sousTaches||[]))
+  const result=[]
+  for(const task of catalog){
+    if(!off&&task.mode==='deep') continue
+    if(!Number.isFinite(Number(task.duration))||Number(task.duration)<=0) continue
+    const history=bookings.filter(row=>sameDailyTask(row,task))
+    if(history.some(row=>row.date===day||row.done&&dateOnly(row.completedAt)===day)) continue
+    const last=[dateOnly(completed?.[task.id]),...history.filter(row=>row.done).map(row=>dateOnly(row.completedAt)||row.date),
+      ...legacy.filter(row=>homeTaskName(row.nom)===homeTaskName(task.title)).map(row=>dateOnly(row.dernierFait||row.derniereFois||row.derniereRealisation||row.derniereExecution||row.lastDone))]
+      .filter(value=>value&&value<=day).sort().at(-1)
+    if(last===day) continue
+    const missed=history.some(row=>!row.done&&row.date<day&&row.date>(last||''))
+    const frequency=Math.max(1,Number(task.interval)|| (task.mode==='deep'?7:1))
+    const elapsed=last?daysBetween(last,day):frequency
+    if(!missed&&elapsed<frequency) continue
+    const overdue=elapsed-frequency
+    const score=(missed?1000:0)+Math.min(100,elapsed/frequency)*10+1/frequency+(task.mode==='light'?0.1:0)
+    result.push({...task,duration:Number(task.duration),score,priority:missed||overdue>0||frequency===1?'Prioritaire':'À faire'})
+  }
+  return result.sort((a,b)=>b.score-a.score||a.room.localeCompare(b.room,'fr')||a.title.localeCompare(b.title,'fr'))
+}
+
+export function planDailyHomeBlocks(tasks,bounds,day){
+  const rooms=new Map()
+  for(const task of tasks){
+    if(!rooms.has(task.room)) rooms.set(task.room,[])
+    rooms.get(task.room).push(task)
+  }
+  const occupied=bounds.occupied.filter(row=>Number.isFinite(row.start)&&Number.isFinite(row.end)).slice()
+  const records=[],unplaced=[]
+  for(const [room,group] of rooms){
+    const duration=group.reduce((sum,task)=>sum+task.duration,0)
+    const slot=firstSlot(occupied,bounds.start,bounds.end,duration)
+    if(!slot){unplaced.push(room);continue}
+    occupied.push(slot)
+    let cursor=slot.start
+    for(const task of group){
+      records.push({id:'quotidien-'+day+'-'+task.id,catalogId:task.id,date:day,room,area:task.area,title:task.title,
+        duration:task.duration,start:cursor,end:cursor+task.duration,homeRotation:true,extraBlock:true,done:false})
+      cursor+=task.duration
+    }
+  }
+  return {records,unplaced,rooms}
+}
+
 export function mountPlanningWorkspace(container, bridge) {
   const key = 'emma:planning-v1:' + bridge.uid
   let state
@@ -311,7 +364,7 @@ export function mountPlanningWorkspace(container, bridge) {
   } catch {
     state = {}
   }
-  const today = new Date().toLocaleDateString('sv-SE')
+  let today = new Date().toLocaleDateString('sv-SE')
   let date = today
   let controlsOpen = false
   let rotationReady = !bridge.exchangePlanning
@@ -359,7 +412,7 @@ export function mountPlanningWorkspace(container, bridge) {
       const node = container.querySelector('.planning-sync-status')
       if (node) node.textContent = message
       syncMessage = message
-      if (!rotationReady) { rotationReady = true; queueMicrotask(render) }
+      if (!rotationReady) { rotationReady = true; queueMicrotask(()=>{ render(); maybePrompt() }) }
     },
   }) : null
   let syncMessage = ''
@@ -1632,7 +1685,7 @@ export function mountPlanningWorkspace(container, bridge) {
   }
 
   function render() {
-    prepareHomeRotation()
+    // Les blocs Maison sont désormais choisis au démarrage, jamais créés sans validation.
     const { morning, evening, clients, personal, robots, bookings, displaced, settings } = getSchedule(date)
     const scrollLeft = container.querySelector('.day-workspace-week')?.scrollLeft || 0
     container.replaceChildren()
@@ -1666,6 +1719,10 @@ export function mountPlanningWorkspace(container, bridge) {
     display.setAttribute('aria-pressed', String(hourlyView && viewMode === 'day'))
     showHomeCatalog(menu)
     if (!rotationReady) add(menu,'small','Chargement des tâches Maison…')
+    if(date===today){
+      const daily=button(navigation,'Tâches du jour',openDailyHomePrompt)
+      daily.disabled=!rotationReady
+    }
     if(date>=today){
       const extra=button(navigation,extraHomeOpen?'Fermer le choix des tâches':'+ Ajouter un bloc',()=>{
         extraHomeOpen=!extraHomeOpen
@@ -1785,6 +1842,130 @@ export function mountPlanningWorkspace(container, bridge) {
     if (state.calendarKey) void publishCalendar()
   }
 
+
+  function openDailyHomePrompt(){
+    if(!rotationReady||activePrompt||!bridge.isCurrent?.()||document.querySelector('dialog[open], #mainModal.open')) return false
+    const day=today
+    const schedule=getSchedule(day)
+    const off=schedule.first==null&&(schedule.settings.off||new Date(day+'T12:00:00').getDay()===0)
+    const catalog=homeRotation.flatMap(([room])=>['light','deep'].flatMap(mode=>roomCatalog(room,mode).flatMap(group=>group.tasks)))
+    const candidates=()=>dailyHomeSuggestions(catalog,state.bookings,state.completed,bridge.journal(),day,off)
+    const tasks=candidates()
+    const selected=new Set()
+    const dialog=add(document.body,'dialog','')
+    dialog.className='emma-daily-home-dialog'
+    dialog.setAttribute('aria-labelledby','emma-daily-home-title')
+    const style=add(dialog,'style',`
+      .emma-daily-home-dialog{position:fixed;inset:0;margin:auto;padding:0;width:min(910px,94vw);max-height:90dvh;border:1px solid #d9798c;border-radius:22px;background:#fff9f6;color:#292629;box-shadow:0 24px 60px #50323c35;font-family:Nunito,sans-serif;overflow:hidden}
+      .emma-daily-home-dialog::backdrop{background:#49323b55;backdrop-filter:blur(2px)}
+      .emma-daily-home-layout{display:flex;flex-direction:column;max-height:89dvh}
+      .emma-daily-home-head{position:relative;padding:23px 26px 15px}
+      .emma-daily-home-head h2{color:#d9798c;font:700 clamp(25px,4vw,36px) 'Cormorant Garamond',serif;padding-right:25px;margin:0 0 5px}
+      .emma-daily-home-head p{color:#766d71;font-size:13px;margin:0}
+      .emma-daily-home-close{position:absolute;right:17px;top:17px;border:none;background:none;color:#766d71;font-size:25px;cursor:pointer}
+      .emma-daily-home-body{display:grid;grid-template-columns:175px minmax(0,1fr);gap:12px;padding:0 20px 14px;min-height:0;overflow:hidden;flex:1}
+      .emma-daily-home-zones,.emma-daily-home-list{border:1px solid #e8d8de;border-radius:14px;background:#ffffffa8;padding:12px;overflow:auto;min-height:0}
+      .emma-daily-home-zones h3,.emma-daily-home-room h3{font:700 22px 'Cormorant Garamond',serif;margin:0 0 8px;color:#292629}
+      .emma-daily-home-zone{display:flex;align-items:center;gap:8px;width:100%;margin:0 0 7px;padding:9px 10px;text-align:left;border:1px solid transparent;border-radius:10px;font:700 12px Nunito,sans-serif;color:#292629;background:color-mix(in srgb,var(--room) 17%,white);cursor:pointer}
+      .emma-daily-home-zone:hover,.emma-daily-home-zone:focus-visible{border-color:var(--room)}
+      .emma-daily-home-dot{width:11px;height:11px;flex:none;border-radius:50%;background:var(--room)}
+      .emma-daily-home-count{margin-left:auto;font-variant-numeric:tabular-nums}
+      .emma-daily-home-room{margin-bottom:20px;scroll-margin-top:8px}
+      .emma-daily-home-room h3{display:flex;align-items:center;gap:8px}
+      .emma-daily-home-category{margin:8px 0;border:1px solid #eadfe2;border-radius:10px;overflow:hidden}
+      .emma-daily-home-category h4{margin:0;padding:7px 10px;background:color-mix(in srgb,var(--room) 12%,white);font-size:13px}
+      .emma-daily-home-task{display:grid;grid-template-columns:17px minmax(0,1fr) auto 45px;gap:8px;align-items:center;padding:9px 10px;border-top:1px solid #f0e5e8;cursor:pointer;font-size:12px}
+      .emma-daily-home-task input{accent-color:#79a384;width:16px;height:16px;margin:0}
+      .emma-daily-home-task small{white-space:nowrap;text-align:right;font-size:11px;color:#766d71}
+      .emma-daily-home-priority{padding:3px 7px;border-radius:10px;background:#f8ead8;color:#946328;font-size:10px;white-space:nowrap}
+      .emma-daily-home-priority.urgent{background:#f7e1e5;color:#bf5e70}
+      .emma-daily-home-foot{border-top:1px solid #eadde1;padding:13px 20px 16px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;background:#fff9f6}
+      .emma-daily-home-total{font-weight:800;font-size:15px;color:#bf5e70}
+      .emma-daily-home-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+      .emma-daily-home-chips span{background:color-mix(in srgb,var(--room) 17%,white);border-radius:8px;padding:4px 8px;font-size:11px}
+      .emma-daily-home-buttons{display:flex;gap:8px;align-items:center}
+      .emma-daily-home-buttons button{padding:9px 13px;border-radius:11px;font-size:12px;white-space:nowrap}
+      .emma-daily-home-feedback{grid-column:1/-1;color:#bf5e70;font-size:12px;margin:0}
+      @media(max-width:600px){.emma-daily-home-dialog{width:95vw;max-height:94dvh;border-radius:16px}.emma-daily-home-layout{max-height:93dvh}.emma-daily-home-head{padding:15px}.emma-daily-home-body{display:flex;flex-direction:column;padding:0 10px 10px;gap:7px}.emma-daily-home-zones{display:flex;align-items:center;gap:6px;overflow-x:auto;flex:none;padding:7px}.emma-daily-home-zones h3{display:none}.emma-daily-home-zone{flex:none;width:auto;margin:0;padding:6px 8px}.emma-daily-home-list{flex:1;padding:8px}.emma-daily-home-task{grid-template-columns:16px minmax(0,1fr) auto;gap:5px;padding:9px 7px}.emma-daily-home-priority{grid-column:2;grid-row:2;justify-self:start}.emma-daily-home-task small{grid-column:3;grid-row:1/3}.emma-daily-home-foot{grid-template-columns:1fr;padding:10px;gap:6px}.emma-daily-home-buttons{justify-content:flex-end}}
+      `)
+    const layout=add(dialog,'div','');layout.className='emma-daily-home-layout'
+    const head=add(layout,'div','');head.className='emma-daily-home-head'
+    const heading=add(head,'h2','Aujourd’hui tu devrais faire :');heading.id='emma-daily-home-title'
+    add(head,'p','Choisis les tâches à intégrer à ton planning.')
+    const dismiss=()=>closePlanningPrompt()
+    const close=button(head,'×',dismiss);close.className='emma-daily-home-close';close.setAttribute('aria-label','Fermer')
+    const body=add(layout,'div','');body.className='emma-daily-home-body'
+    const zones=add(body,'nav','');zones.className='emma-daily-home-zones';zones.setAttribute('aria-label','Zones')
+    add(zones,'h3','Zones')
+    const list=add(body,'div','');list.className='emma-daily-home-list'
+    const grouped=new Map()
+    for(const task of tasks){
+      if(!grouped.has(task.room)) grouped.set(task.room,new Map())
+      const categories=grouped.get(task.room)
+      if(!categories.has(task.area)) categories.set(task.area,[])
+      categories.get(task.area).push(task)
+    }
+    const counts=new Map()
+    for(const [room,categories] of grouped){
+      const color=cardRoomColors[room]||'#d9798c'
+      const section=add(list,'section','');section.className='emma-daily-home-room';section.style.setProperty('--room',color)
+      const zone=button(zones,'',()=>section.scrollIntoView({block:'start',behavior:'smooth'}));zone.className='emma-daily-home-zone';zone.style.setProperty('--room',color)
+      add(zone,'span','').className='emma-daily-home-dot';add(zone,'span',room)
+      const count=add(zone,'span','(0)');count.className='emma-daily-home-count';counts.set(room,count)
+      const title=add(section,'h3','');add(title,'span','').className='emma-daily-home-dot';add(title,'span',room)
+      for(const [area,rows] of categories){
+        const cat=add(section,'div','');cat.className='emma-daily-home-category';add(cat,'h4',area)
+        for(const task of rows){
+          const row=add(cat,'label','');row.className='emma-daily-home-task'
+          const check=add(row,'input','');check.type='checkbox'
+          add(row,'span',task.title)
+          const badge=add(row,'span',task.priority);badge.className='emma-daily-home-priority'+(task.priority==='Prioritaire'?' urgent':'')
+          add(row,'small',task.duration+' min')
+          check.onchange=()=>{if(check.checked)selected.add(task.id);else selected.delete(task.id);update()}
+        }
+      }
+    }
+    if(!tasks.length)add(list,'p','Tout est à jour pour aujourd’hui.')
+    const foot=add(layout,'div','');foot.className='emma-daily-home-foot'
+    const summary=add(foot,'div','')
+    const total=add(summary,'div','');total.className='emma-daily-home-total'
+    const chips=add(summary,'div','');chips.className='emma-daily-home-chips'
+    const actions=add(foot,'div','');actions.className='emma-daily-home-buttons'
+    button(actions,'Plus tard',dismiss)
+    const create=button(actions,'Créer les blocs',()=>{
+      if(!bridge.isCurrent?.()||day!==new Date().toLocaleDateString('sv-SE')){dismiss();return}
+      const fresh=candidates()
+      const chosen=fresh.filter(task=>selected.has(task.id))
+      if(chosen.length!==selected.size){feedback.textContent='Le planning a changé. Ferme et rouvre les suggestions pour actualiser les tâches.';return}
+      const result=planDailyHomeBlocks(chosen,homeSlotBounds(day),day)
+      if(result.unplaced.length){feedback.textContent='Pas assez de temps libre pour : '+result.unplaced.join(', ')+'. Décoche quelques tâches puis réessaie.';return}
+      if(!result.records.length)return
+      state.bookings.push(...result.records)
+      dayState(day).dailyHomePromptSeen=true
+      save();dismiss();date=day;viewMode='day';render()
+    });create.className='btn bd'
+    const feedback=add(foot,'p','');feedback.className='emma-daily-home-feedback';feedback.setAttribute('role','status')
+    function update(){
+      const chosen=tasks.filter(task=>selected.has(task.id))
+      const totals=new Map()
+      for(const task of chosen){const item=totals.get(task.room)||{count:0,duration:0};item.count++;item.duration+=task.duration;totals.set(task.room,item)}
+      for(const [room,count] of counts)count.textContent='('+(totals.get(room)?.count||0)+')'
+      total.textContent=chosen.length+' tâche'+(chosen.length===1?'':'s')+' sélectionnée'+(chosen.length===1?'':'s')+' · '+chosen.reduce((sum,task)=>sum+task.duration,0)+' min'
+      chips.replaceChildren()
+      for(const [room,item] of totals){const chip=add(chips,'span',room+' · '+item.duration+' min');chip.style.setProperty('--room',cardRoomColors[room]||'#d9798c')}
+      create.textContent='Créer '+totals.size+' bloc'+(totals.size===1?'':'s')
+      create.disabled=!chosen.length
+      feedback.textContent=''
+    }
+    update()
+    dialog.oncancel=event=>{event.preventDefault();dismiss()}
+    activePrompt=dialog
+    try{dialog.showModal()}catch{closePlanningPrompt();return false}
+    dayState(day).dailyHomePromptSeen=true
+    save()
+    return true
+  }
+
   function closePlanningPrompt() {
     activePrompt?.close()
     activePrompt?.remove()
@@ -1793,9 +1974,12 @@ export function mountPlanningWorkspace(container, bridge) {
 
   function maybePrompt() {
     const now = new Date()
-    if (document.hidden || !bridge.isCurrent?.() || !container.closest('#hubPage')?.getClientRects().length ||
-      now.toLocaleDateString('sv-SE') !== today || activePrompt ||
+    if (document.hidden || !bridge.isCurrent?.() || !rotationReady || activePrompt ||
       document.querySelector('dialog[open], #mainModal.open')) return
+    const currentDay=now.toLocaleDateString('sv-SE')
+    if(currentDay!==today){if(date===today)date=currentDay;today=currentDay;render()}
+    if(!dayState(today).dailyHomePromptSeen&&openDailyHomePrompt()) return
+    if(!container.closest('#hubPage')?.getClientRects().length) return
     try { promptUntil = Math.max(promptUntil, Number(localStorage.getItem(promptKey)) || 0) } catch {}
     if (now.getTime() < promptUntil) return
     const minute = now.getHours() * 60 + now.getMinutes()
