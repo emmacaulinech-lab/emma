@@ -4711,7 +4711,7 @@ function renderVariables(){
     const autoRows=[
       redevManuelle
         ?{...redevManuelle,auto:false}
-        :{nom:'REDEVANCE',montant:redevReel||0,prev:-redevPrev,auto:true,mois,formula:`Prévu = redevance déposée de ${mc(pm)}`},
+        :{nom:'REDEVANCE',montant:redevReel||0,prev:emmaMicroFrame?(rows.find(f=>f.nom==='REDEVANCE'&&f.prev!=null)?.prev??-redevPrev):-redevPrev,auto:true,mois,formula:`Prévu = redevance déposée de ${mc(pm)}`},
       tvaManuelle
         ?{...tvaManuelle,auto:false}
         :{nom:'TVA',montant:tvaReel||0,prev:-tvaPrev,auto:true,mois,formula:`Prévu = TVA nette de ${mc(pm)}`},
@@ -4916,10 +4916,11 @@ function resultatBrutMoisRecap(mois){
     !nomsLisses.has(normalizeNom(f.nom))&&
     !(salaireLisseMensuel<0&&normalizeNom(f.nom)==='salaire emma')
   );
-  const fixReel=fixRows.reduce((s,f)=>s+(f.montant||0),0);
+  const montantReel=f=>emmaMicroFrame?-Math.abs(Number(f.montant)||0):(f.montant||0);
+  const fixReel=fixRows.reduce((s,f)=>s+montantReel(f),0);
   const varReel=DB.variables.filter(f=>
     f.mois===mois&&f.nom!=='ACHAT'&&f.nom!=='REDEVANCE'&&f.nom!=='TVA'
-  ).reduce((s,f)=>s+(f.montant||0),0);
+  ).reduce((s,f)=>s+montantReel(f),0);
   const redevManuelle=DB.variables.find(f=>f.mois===mois&&f.nom==='REDEVANCE'&&(f.banqueIds||[]).length);
   const tvaManuelle=DB.variables.find(f=>f.mois===mois&&f.nom==='TVA'&&(f.banqueIds||[]).length);
   const redevReel=redevManuelle?redevManuelle.montant:DB.banque.filter(b=>
@@ -4938,7 +4939,7 @@ function resultatBrutMoisRecap(mois){
     inM(t.date,mois)&&t.reglement==='ESP'&&t.montant>0&&t.depose===true
   ).reduce((s,t)=>s+t.montant,0);
   return encaissements+espDeposees+fixReel+varReel+lissageMensuel+
-    salaireLisseMensuel+redevReel+tvaReel+achats;
+    salaireLisseMensuel+(emmaMicroFrame?-Math.abs(Number(redevReel)||0):redevReel)+tvaReel+achats;
 }
 
 function cumulEspADeposerEmma(encaissements,charges,depots,deficit=0){
@@ -4994,14 +4995,22 @@ function renderRecap(){
 
     // fixVarReel : fixes réelles + variables réelles HORS ACHAT/REDEVANCE/TVA (= ton calcul manuel)
     const varReelHorsRedevTva=DB.variables.filter(f=>f.mois===mois&&f.nom!=='ACHAT'&&f.nom!=='REDEVANCE'&&f.nom!=='TVA').reduce((s,f)=>s+(f.montant||0),0);
-    const fixVarReel=fixReel+varReelHorsRedevTva;
+    const fixVarReelHorsRedevTva=fixReel+varReelHorsRedevTva;
     // redevTvaReel : priorité à la ligne réconciliée manuellement (banqueIds),
     // sinon repli sur le nom exact en banque — même logique que l'onglet Charges Variables
     const redevManuelle=DB.variables.find(f=>f.mois===mois&&f.nom==='REDEVANCE'&&(f.banqueIds||[]).length);
     const tvaManuelle=DB.variables.find(f=>f.mois===mois&&f.nom==='TVA'&&(f.banqueIds||[]).length);
     const redevReelBanque=redevManuelle?redevManuelle.montant:DB.banque.filter(b=>inM(b.date,mois)&&b.nom==='REDEVANCE'&&b.montant<0).reduce((s,b)=>s+b.montant,0);
     const tvaReelBanque=tvaManuelle?tvaManuelle.montant:DB.banque.filter(b=>inM(b.date,mois)&&b.nom==='TVA'&&b.montant<0).reduce((s,b)=>s+b.montant,0);
-    const redevTvaReel=redevReelBanque+tvaReelBanque;
+    // Micro : la redevance est une charge variable, pas une ligne séparée
+    // (celle-ci est réservée à l'affichage des prélèvements à venir).
+    const redevancePrevueMicro=DB.variables.find(f=>f.mois===mois&&f.nom==='REDEVANCE'&&f.prev!=null)?.prev??redevAutoEstim;
+    const variablesCourantesMicro=DB.variables.filter(f=>f.mois===mois&&!['ACHAT','REDEVANCE','TVA'].includes(f.nom));
+    const totalVariablesPrevuesMicro=variablesCourantesMicro.reduce((s,f)=>s-Math.abs(Number(f.prev)||0),0)-Math.abs(Number(redevancePrevueMicro)||0);
+    const fixVarReel=emmaMicroFrame
+      ? fixRows.reduce((s,f)=>s-Math.abs(Number(f.montant)||0),0)+variablesCourantesMicro.reduce((s,f)=>s-Math.abs(Number(f.montant)||0),0)-Math.abs(Number(redevReelBanque)||0)
+      : fixVarReelHorsRedevTva;
+    const redevTvaReel=emmaMicroFrame?tvaReelBanque:redevReelBanque+tvaReelBanque;
     const totalReel=fixVarReel+redevTvaReel; // conservé pour compat (répartition hebdo)
 
     const caisseM=DB.caisse.filter(t=>inM(t.date,mois));
@@ -5127,12 +5136,13 @@ function renderRecap(){
     const achatsW=weeks.map(wk=>DB.banque.filter(t=>inSem(t.date,y,m,wk.s,wk.e)&&t.categorie==='ACHATS'&&t.montant<0).reduce((s,t)=>s+t.montant,0));
     const achatsTot=achatsW.reduce((s,v)=>s+v,0);
 
-    const fixVarParSemaine=(fixEstim+varEstim-achatEstim)/nw;
+    const fixesPrevuesMicro=fixRows.reduce((s,f)=>s-Math.abs(Number(f.prev)||0),0);
+    const fixVarParSemaine=emmaMicroFrame?Math.round((fixesPrevuesMicro+totalVariablesPrevuesMicro)*100/nw)/100:(fixEstim+varEstim-achatEstim)/nw;
     const lissageParSemaine=nw?lissageMensuel/nw:0;
     const salaireLisseParSemaine=nw?salaireLisseMensuel/nw:0;
-    const redevTvaParSemaine=(redevAutoEstim+tvaAutoEstim)/nw;
+    const redevTvaParSemaine=(emmaMicroFrame?tvaAutoEstim:redevAutoEstim+tvaAutoEstim)/nw;
 
-    const fixVarW=weeks.map((wk,i)=> i<nw-1 ? fixVarParSemaine : fixVarReel-fixVarParSemaine*(nw-1));
+    const fixVarW=weeks.map((wk,i)=> i<nw-1 ? fixVarParSemaine : emmaMicroFrame?Math.round((fixVarReel-fixVarParSemaine*(nw-1))*100)/100:fixVarReel-fixVarParSemaine*(nw-1));
     const lissageW=weeks.map(()=>lissageParSemaine);
     const salaireLisseW=weeks.map(()=>salaireLisseParSemaine);
     const redevTvaW=weeks.map((wk,i)=> i<nw-1 ? redevTvaParSemaine : redevTvaReel-redevTvaParSemaine*(nw-1));
@@ -5147,7 +5157,7 @@ function renderRecap(){
       v=>v<0?'var(--dep)':'var(--mut)',
       (i,v)=>i>=0?`S${i+1} — ${i<nw-1?'Estimation':'Ajustement réel'}
 Estimé/sem: ${fm(fixVarParSemaine)}
-Base: fixes prévues ${fm(fixEstim)} + variables prévues ${fm(varEstim)}`:`Total RÉEL fixes+var: ${fm(fixVarReel)}`
+Base: fixes prévues ${fm(emmaMicroFrame?fixesPrevuesMicro:fixEstim)} + variables prévues ${fm(emmaMicroFrame?totalVariablesPrevuesMicro:varEstim)}`:`Total RÉEL fixes+var: ${fm(fixVarReel)}`
     );
     if(chargesLisseesActives.length){
       html+=row('📆 Charges périodiques lissées',lissageW,lissageMensuel,
@@ -8074,7 +8084,7 @@ function openSemaine(mois, idx){
         <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--mut);margin-bottom:10px;letter-spacing:.08em">📊 Détail charges</div>
         <div style="font-size:12px;line-height:2;font-family:'DM Mono',monospace">
           <div style="display:flex;justify-content:space-between"><span>Fixes + variables</span><span style="color:var(--dep)">${fm(tresorerie?.fixVar[idx]??(fixEstim+varEstim-achatEstim)/nw)}</span></div>
-          <div style="display:flex;justify-content:space-between"><span>Redevance + TVA</span><span style="color:var(--dep)">${fm(tresorerie?.redevTva[idx]??(redevAutoEstim+tvaAutoEstim)/nw)}</span></div>
+          ${!emmaMicroFrame?`<div style="display:flex;justify-content:space-between"><span>Redevance + TVA</span><span style="color:var(--dep)">${fm(tresorerie?.redevTva[idx]??(redevAutoEstim+tvaAutoEstim)/nw)}</span></div>`:''}
           ${tresorerie?.lissage[idx]?`<div style="display:flex;justify-content:space-between"><span>Charges périodiques lissées</span><span>${fm(tresorerie.lissage[idx])}</span></div>`:''}
           ${tresorerie?.salaire[idx]?`<div style="display:flex;justify-content:space-between"><span>Dette salaire lissée</span><span>${fm(tresorerie.salaire[idx])}</span></div>`:''}
           ${isLastWeek?`<div style="display:flex;justify-content:space-between;border-top:1px solid var(--brd);margin-top:4px;padding-top:4px"><span style="color:var(--warn)">⚡ Régule S${nw}</span><span style="color:${chargeAffichee>=0?'var(--rec)':'var(--dep)'}">${fm(chargeAffichee)}</span></div>`:''}
