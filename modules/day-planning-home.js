@@ -335,12 +335,26 @@ export function dailyHomeSuggestions(catalog,bookings,completed,journal,day,off)
 
 export function planDailyHomeBlocks(tasks,bounds,day){
   const rooms=new Map()
-  for(const task of tasks){
+  const occupied=bounds.occupied.filter(row=>Number.isFinite(row.start)&&Number.isFinite(row.end)).slice()
+  const records=[],unplaced=[]
+  const record=(task,start)=>({
+    id:'quotidien-'+day+'-'+task.id,catalogId:task.id,date:day,room:task.room,area:task.area,title:task.title,
+    duration:task.duration,start,end:start+task.duration,homeRotation:task.room!=='Perso',extraBlock:true,done:false,
+    ...(task.careKey?{careKey:task.careKey}:{}),...(task.sport?{sport:task.sport}:{}),
+  })
+  // Réserver d'abord les horaires des routines choisies, puis les autres tâches.
+  for(const task of tasks.filter(task=>Number.isFinite(task.preferredStart))){
+    const start=task.preferredStart,end=start+task.duration
+    const exact=start>=bounds.start&&end<=(task.lateRoutine?bounds.lateEnd??bounds.end:bounds.end)&&!occupied.some(block=>start<block.end&&end>block.start)
+    const slot=exact?{start,end}:firstSlot(occupied,bounds.start,bounds.end,task.duration)
+    if(!slot){unplaced.push(task.title);continue}
+    occupied.push(slot)
+    records.push(record(task,slot.start))
+  }
+  for(const task of tasks.filter(task=>!Number.isFinite(task.preferredStart))){
     if(!rooms.has(task.room)) rooms.set(task.room,[])
     rooms.get(task.room).push(task)
   }
-  const occupied=bounds.occupied.filter(row=>Number.isFinite(row.start)&&Number.isFinite(row.end)).slice()
-  const records=[],unplaced=[]
   for(const [room,group] of rooms){
     const duration=group.reduce((sum,task)=>sum+task.duration,0)
     const slot=firstSlot(occupied,bounds.start,bounds.end,duration)
@@ -348,8 +362,7 @@ export function planDailyHomeBlocks(tasks,bounds,day){
     occupied.push(slot)
     let cursor=slot.start
     for(const task of group){
-      records.push({id:'quotidien-'+day+'-'+task.id,catalogId:task.id,date:day,room,area:task.area,title:task.title,
-        duration:task.duration,start:cursor,end:cursor+task.duration,homeRotation:true,extraBlock:true,done:false})
+      records.push(record(task,cursor))
       cursor+=task.duration
     }
   }
@@ -375,6 +388,7 @@ export function mountPlanningWorkspace(container, bridge) {
   const promptKey = key + ':prompt-until'
   let promptUntil = 0
   let activePrompt
+  let dailyPromptLoading=false
   const acceptedBlocks = new Set()
   let catalogOpen = false
   let extraHomeOpen = false
@@ -447,12 +461,24 @@ export function mountPlanningWorkspace(container, bridge) {
       { start: 1305, end: 1307, title: 'Roborock · Cuisine', type: 'robot', color: roomColors.Cuisine },
       { start: 1307, end: 1309, title: 'Roborock · Salon', type: 'robot', color: roomColors.Salon },
     ]
-    const blockers = [...data.morning.blocks, ...data.clients, ...data.personal, ...evening.blocks]
+    const manualDay=day>=today
+    const morningBlocks=manualDay?data.morning.blocks.filter(block=>block.type==='outbound'):data.morning.blocks
+    const eveningBlocks=manualDay?evening.blocks.filter(block=>['return','dinner'].includes(block.type)):evening.blocks
+    const blockers = [...morningBlocks, ...data.clients, ...data.personal, ...eveningBlocks]
     const overlaps = item => blockers.some(block => item.start < block.end && item.end > block.start)
-    const allBookings = state.bookings.filter(item => item.date === day && !item.extraHome)
+    const allBookings = state.bookings.filter(item => item.date === day && !item.extraHome && !(manualDay&&legacyAutoBooking(item)))
     const displaced = allBookings.filter(item => !item.done && overlaps(item))
     const bookings = allBookings.filter(item => !displaced.includes(item))
-    return { ...data, evening, robots, bookings, displaced }
+    return { ...data, evening, robots:manualDay?[]:robots, bookings, displaced, manualDay, morningBlocks, eveningBlocks }
+  }
+
+  function legacyAutoBooking(item){
+    return item.homeRotation&&!item.done&&!item.extraBlock&&!item.reportedFrom&&String(item.id).startsWith('maison-')
+  }
+  function removeLegacyAutoBookings(){
+    if(!rotationReady)return
+    const kept=state.bookings.filter(item=>item.date<today||!legacyAutoBooking(item))
+    if(kept.length!==state.bookings.length){state.bookings=kept;save()}
   }
 
   function notYetDone(item) {
@@ -461,16 +487,18 @@ export function mountPlanningWorkspace(container, bridge) {
   }
 
   function available(day, schedule) {
-    const { morning, evening, personal, bookings, robots, first } = schedule
+    const { morning, evening, personal, bookings, robots, first, manualDay, morningBlocks, eveningBlocks } = schedule
     const end = Math.min(evening.bedtime - 30, 1440)
-    const occupied = [...morning.blocks, ...evening.blocks, ...personal, ...bookings, ...robots]
+    const occupied = [...morningBlocks, ...eveningBlocks, ...personal, ...bookings, ...robots]
+    if(manualDay)occupied.push({start:750,end:770})
     if (first != null) {
       const back = evening.blocks.find(block => block.type === 'return')
       occupied.push({ start: morning.departure, end: back?.end ?? Math.max(first, 19 * 60 + 30) })
     }
     const now = new Date()
-    const start = day === today ? Math.max(morning.blocks[2].end, now.getHours() * 60 + now.getMinutes()) : morning.blocks[2].end
-    return { date: day, start, end, occupied, works: first != null }
+    const earliest=manualDay?Math.max(0,morning.blocks[0].start):morning.blocks[2].end
+    const start = day === today ? Math.max(earliest, now.getHours() * 60 + now.getMinutes()) : earliest
+    return { date: day, start, end, lateEnd:evening.bedtime, occupied, works: first != null }
   }
 
   function adminSchedule() {
@@ -602,7 +630,7 @@ export function mountPlanningWorkspace(container, bridge) {
     const occupied = [...bounds.occupied, ...admin.filter(item => item.date === day && Number.isFinite(item.end))]
     const weekday = new Date(day + 'T12:00:00').getDay()
     const earliest = schedule.first == null && !schedule.settings.off && weekday !== 0 ? 1170 : bounds.start
-    return { occupied, start: Math.max(bounds.start, earliest), end: bounds.end }
+    return { occupied, start: Math.max(bounds.start, earliest), end: bounds.end, lateEnd:bounds.lateEnd }
   }
 
   function homeSlot(day, duration, admin, chosenStart) {
@@ -935,12 +963,12 @@ export function mountPlanningWorkspace(container, bridge) {
     const events = []
     for (let i = 0; i < count; i++) {
       const day = dateOffset(start, i)
-      const { morning, evening, first, last, personal, bookings } = getSchedule(day)
+      const { morning, evening, first, last, personal, bookings, manualDay } = getSchedule(day)
       const fixedBlocks = [
-        { start: morning.blocks[0].start, end: morning.blocks[2].end, title: 'Routine du matin', calendarGroup: 'routines' },
+        ...(!manualDay?[{ start: morning.blocks[0].start, end: morning.blocks[2].end, title: 'Routine du matin', calendarGroup: 'routines' }]:[]),
         ...morning.blocks.filter(item => item.type === 'outbound').map(item => ({ ...item, title: 'Trajet vers le salon', calendarGroup: 'trajets' })),
         ...(first != null && last > first ? [{ start: first, end: last, title: 'Travail', calendarGroup: 'travail' }] : []),
-        ...evening.blocks.filter(item => ['return', 'evening-routine', 'dinner'].includes(item.type)).map(item => ({
+        ...evening.blocks.filter(item => (manualDay?['return','dinner']:['return', 'evening-routine', 'dinner']).includes(item.type)).map(item => ({
           ...item, title: labels[item.type],
           calendarGroup: { return: 'trajets', 'evening-routine': 'routines', dinner: 'repas' }[item.type],
         })),
@@ -1095,10 +1123,10 @@ export function mountPlanningWorkspace(container, bridge) {
     if (calendarStatus && !state.calendarKey) group.open = true
   }
 
-  function scheduleBlocks({ morning, evening, clients, personal, robots, bookings }) {
+  function scheduleBlocks({ morning, evening, clients, personal, robots, bookings, manualDay, morningBlocks, eveningBlocks }) {
     return groupRoomBlocks([
-      { start: morning.blocks[0].start, end: morning.blocks[2].end, title: 'Routine du matin', type: 'morning', children: morning.blocks.slice(0, 3) },
-      ...morning.blocks.slice(3), ...clients, ...personal, ...evening.blocks, ...robots, ...bookings,
+      ...(!manualDay?[{ start: morning.blocks[0].start, end: morning.blocks[2].end, title: 'Routine du matin', type: 'morning', children: morning.blocks.slice(0, 3) },...morning.blocks.slice(3)]:morningBlocks),
+      ...clients, ...personal, ...(manualDay?eveningBlocks:evening.blocks), ...robots, ...bookings,
     ])
   }
 
@@ -1356,7 +1384,7 @@ export function mountPlanningWorkspace(container, bridge) {
     if (compact) detail.className = 'day-workspace-task-options'
     else if (!inlineChecklist) tint(detail, block)
     detail.classList.toggle('day-workspace-done', Boolean(block.done))
-    const name = (weekly || nested || block.routineReport ? block.title : block.room || block.title) || labels[block.type]
+    const name = (weekly || nested || block.routineReport || block.room==='Perso' ? block.title : block.room || block.title) || labels[block.type]
     const title = block.roomTasks ? name + ' · ' + block.roomTasks.length +
       (block.roomTasks.length === 1 ? ' tâche' : ' tâches') + (inCards ? '' : ' · ' + (block.end-block.start) + ' min') : name
     const heading = add(detail, inlineChecklist ? 'h4' : 'summary', '')
@@ -1453,6 +1481,8 @@ export function mountPlanningWorkspace(container, bridge) {
       }
     } else if (block.room) {
       if (block.sport && day === today && !block.done) button(detail, 'Ouvrir la séance de sport', () => bridge.openSport(block.sport))
+      if(block.catalogId==='routine-soin-matin')renderCareRoutine(detail,day,'Matin')
+      if(block.catalogId==='routine-soin-soir')renderCareRoutine(detail,day,'Soir')
       if ((!weekly && !nested) || block.detail) add(detail, 'p', weekly || nested ? block.detail : block.title + (block.detail ? ' · ' + block.detail : ''))
       if (!block.done) addAppleReminder(detail, (block.area?block.room+' · '+block.area+' · ':'')+block.title, day, block.start)
       renderHomeReport(detail, block)
@@ -1464,6 +1494,7 @@ export function mountPlanningWorkspace(container, bridge) {
         block.completedAt = now.toLocaleDateString('sv-SE') + 'T' + clock(now.getHours() * 60 + now.getMinutes())
         const id = bookingTaskId(block)
         state.completed[id] = today
+        if(block.catalogId)state.completed[block.catalogId]=today
         if (block.careKey) bridge.care?.recordCare(block.careKey,today)
         delete state.pending[id]
         if (id === hangLaundryId) {
@@ -1685,8 +1716,10 @@ export function mountPlanningWorkspace(container, bridge) {
   }
 
   function render() {
-    // Les blocs Maison sont désormais choisis au démarrage, jamais créés sans validation.
-    const { morning, evening, clients, personal, robots, bookings, displaced, settings } = getSchedule(date)
+    // Les anciennes rotations automatiques non réalisées sont reproposées, pas imposées.
+    removeLegacyAutoBookings()
+    const daySchedule=getSchedule(date)
+    const { morning, evening, clients, personal, robots, bookings, displaced, settings } = daySchedule
     const scrollLeft = container.querySelector('.day-workspace-week')?.scrollLeft || 0
     container.replaceChildren()
     container.classList.add('day-workspace')
@@ -1832,11 +1865,11 @@ export function mountPlanningWorkspace(container, bridge) {
       if (freeTimeOpen) renderFreeTime(container)
     }
     const admin = adminSchedule()
-    renderAdmin(container, date, admin)
-    const schedule = scheduleBlocks({ morning, evening, clients, personal, robots, bookings })
+    if(date<today)renderAdmin(container, date, admin)
+    const schedule = scheduleBlocks(daySchedule)
     if (hourlyView) renderDayTimeline(container, schedule, date, settings)
     else renderDayCards(container, schedule, date, settings)
-    renderCareSuggestions(container,date)
+    // Les soins à planifier se choisissent dans « Tâches du jour ».
     if (notices.childElementCount) container.append(notices)
     bridge.syncAdminNotifications?.(admin)
     if (state.calendarKey) void publishCalendar()
@@ -1844,12 +1877,54 @@ export function mountPlanningWorkspace(container, bridge) {
 
 
   function openDailyHomePrompt(){
-    if(!rotationReady||activePrompt||!bridge.isCurrent?.()||document.querySelector('dialog[open], #mainModal.open')) return false
+    if(!rotationReady||activePrompt||dailyPromptLoading||!bridge.isCurrent?.()||document.querySelector('dialog[open], #mainModal.open')) return false
+    dailyPromptLoading=true
     const day=today
+    Promise.resolve().then(()=>bridge.care?.planningCare(day)??{routines:[],suggestions:[]})
+      .catch(()=>({routines:[],suggestions:[]}))
+      .then(care=>{
+        dailyPromptLoading=false
+        if(day===today&&bridge.isCurrent?.()&&!activePrompt&&!document.querySelector('dialog[open], #mainModal.open'))showDailyHomePrompt(day,care)
+      })
+    return true
+  }
+  function showDailyHomePrompt(day,care){
     const schedule=getSchedule(day)
     const off=schedule.first==null&&(schedule.settings.off||new Date(day+'T12:00:00').getDay()===0)
     const catalog=homeRotation.flatMap(([room])=>['light','deep'].flatMap(mode=>roomCatalog(room,mode).flatMap(group=>group.tasks)))
-    const candidates=()=>dailyHomeSuggestions(catalog,state.bookings,state.completed,bridge.journal(),day,off)
+    const candidates=()=>{
+      const current=getSchedule(day),checks=current.settings.checks||{}
+      const personal=[]
+      const choice=(id,area,title,duration,preferredStart,extra={})=>{
+        if(checks[title]||state.bookings.some(row=>row.date===day&&(row.catalogId===id||row.id===id||extra.careKey&&row.careKey===extra.careKey)))return
+        personal.push({id,room:'Perso',area,title,duration,preferredStart,priority:'Prioritaire',...extra})
+      }
+      const [admin,sport,prep]=current.morning.blocks
+      choice('routine-admin','Routine du matin','Mails et formations',20,admin.start)
+      choice('routine-sport','Routine du matin','Séance de sport',20,sport.start,{sport:bridge.sport(day)})
+      choice('routine-douche-matin','Routine du matin','Douche du matin',10,prep.start)
+      choice('routine-soin-matin','Routine du matin','Soins du matin',Number(care.routines?.find(r=>r.moment==='Matin')?.minutes)||10,prep.start+10)
+      choice('routine-maquillage','Routine du matin','Maquillage',10,prep.start+20)
+      const evening=current.evening.blocks.find(block=>block.type==='evening-routine')
+      if(evening){
+        choice('routine-douche-soir','Routine du soir','Douche',10,evening.start,{lateRoutine:true})
+        choice('routine-soin-soir','Routine du soir','Soins',Number(care.routines?.find(r=>r.moment==='Soir')?.minutes)||10,evening.start+10,{lateRoutine:true})
+        choice('routine-hydratation','Routine du soir','Hydratation',10,evening.start+20,{lateRoutine:true})
+      }
+      for(const {key,variants} of care.suggestions||[]){
+        for(const [title,duration] of variants)choice('soin-'+key+'-'+title,'Soins personnels',title,duration,undefined,{careKey:key,priority:'À faire'})
+      }
+      for(const task of adminSchedule().filter(item=>item.date===day&&!item.filming)){
+        choice(task.id,'Administratif',task.title,Number.isFinite(task.end)?task.end-task.start:30,task.start)
+      }
+      const home=dailyHomeSuggestions(catalog,state.bookings,state.completed,bridge.journal(),day,off)
+      const robots=[['Cuisine',1305],['Salon',1307]].flatMap(([room,start])=>{
+        const title='Roborock · '+room,id='robot-'+room
+        return checks[title]||state.bookings.some(row=>row.date===day&&row.catalogId===id)?[]:
+          [{id,room,area:'Roborock',title,duration:2,preferredStart:start,priority:'À faire'}]
+      })
+      return [...personal,...home,...robots]
+    }
     const tasks=candidates()
     const selected=new Set()
     const dialog=add(document.body,'dialog','')
@@ -1905,7 +1980,7 @@ export function mountPlanningWorkspace(container, bridge) {
       if(!categories.has(task.area)) categories.set(task.area,[])
       categories.get(task.area).push(task)
     }
-    const counts=new Map()
+    const counts=new Map(),checksByTask=new Map()
     for(const [room,categories] of grouped){
       const color=cardRoomColors[room]||'#d9798c'
       const section=add(list,'section','');section.className='emma-daily-home-room';section.style.setProperty('--room',color)
@@ -1921,7 +1996,14 @@ export function mountPlanningWorkspace(container, bridge) {
           add(row,'span',task.title)
           const badge=add(row,'span',task.priority);badge.className='emma-daily-home-priority'+(task.priority==='Prioritaire'?' urgent':'')
           add(row,'small',task.duration+' min')
-          check.onchange=()=>{if(check.checked)selected.add(task.id);else selected.delete(task.id);update()}
+          checksByTask.set(task.id,check)
+          check.onchange=()=>{
+            if(check.checked){
+              if(task.careKey)for(const other of tasks.filter(item=>item.careKey===task.careKey&&item.id!==task.id)){selected.delete(other.id);if(checksByTask.has(other.id))checksByTask.get(other.id).checked=false}
+              selected.add(task.id)
+            }else selected.delete(task.id)
+            update()
+          }
         }
       }
     }
@@ -1937,11 +2019,12 @@ export function mountPlanningWorkspace(container, bridge) {
       const fresh=candidates()
       const chosen=fresh.filter(task=>selected.has(task.id))
       if(chosen.length!==selected.size){feedback.textContent='Le planning a changé. Ferme et rouvre les suggestions pour actualiser les tâches.';return}
-      const result=planDailyHomeBlocks(chosen,homeSlotBounds(day),day)
+      const bounds=available(day,getSchedule(day))
+      const result=planDailyHomeBlocks(chosen,bounds,day)
       if(result.unplaced.length){feedback.textContent='Pas assez de temps libre pour : '+result.unplaced.join(', ')+'. Décoche quelques tâches puis réessaie.';return}
       if(!result.records.length)return
       state.bookings.push(...result.records)
-      dayState(day).dailyHomePromptSeen=true
+      dayState(day).dailySelectionPromptSeen=true
       save();dismiss();date=day;viewMode='day';render()
     });create.className='btn bd'
     const feedback=add(foot,'p','');feedback.className='emma-daily-home-feedback';feedback.setAttribute('role','status')
@@ -1961,7 +2044,7 @@ export function mountPlanningWorkspace(container, bridge) {
     dialog.oncancel=event=>{event.preventDefault();dismiss()}
     activePrompt=dialog
     try{dialog.showModal()}catch{closePlanningPrompt();return false}
-    dayState(day).dailyHomePromptSeen=true
+    dayState(day).dailySelectionPromptSeen=true
     save()
     return true
   }
@@ -1978,7 +2061,7 @@ export function mountPlanningWorkspace(container, bridge) {
       document.querySelector('dialog[open], #mainModal.open')) return
     const currentDay=now.toLocaleDateString('sv-SE')
     if(currentDay!==today){if(date===today)date=currentDay;today=currentDay;render()}
-    if(!dayState(today).dailyHomePromptSeen&&openDailyHomePrompt()) return
+    if(dailyPromptLoading||(!dayState(today).dailySelectionPromptSeen&&openDailyHomePrompt())) return
     if(!container.closest('#hubPage')?.getClientRects().length) return
     try { promptUntil = Math.max(promptUntil, Number(localStorage.getItem(promptKey)) || 0) } catch {}
     if (now.getTime() < promptUntil) return
