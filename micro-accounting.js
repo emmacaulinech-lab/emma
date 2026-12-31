@@ -340,7 +340,7 @@
           if(!row||row.match) throw new Error('Cette opération est déjà rapprochée.');
           row.match='encaissement';
         }
-        data.receipts.push({...receipt,bankId:movement?.id||''});
+        data.receipts.push({...receipt,bankId:movement?.id||'',...(movement?{bankLinkManual:false}:{}),...(receipt.invoice?{invoicePeriod:fields.invoiceMonth}:{})});
       },receipt.invoice?getMonth(fields.invoiceMonth):undefined);
     };
   }
@@ -355,12 +355,12 @@
     const manual=data.receipts.filter(receipt=>!receipt.bankId&&receipt.invoice===number
       &&receipt.date===movement.date&&receipt.amount===amount&&receipt.activity===activity);
     if(manual.length>1) throw new Error('Plusieurs règlements manuels identiques existent. Vérifie la Caisse.');
-    if(manual.length) manual[0].bankId=movement.id;
+    if(manual.length){ manual[0].bankId=movement.id; manual[0].bankLinkManual=true; }
     else{
       const paid=(invoice.paid||0)+amount;
       if(paid>invoice.total) throw new Error('Le virement dépasse le solde de cette facture.');
       invoice.paid=paid;
-      data.receipts.push({bankId:movement.id,date:movement.date,activity,amount,invoice:number});
+      data.receipts.push({bankId:movement.id,bankLinkManual:false,date:movement.date,activity,amount,invoice:number});
     }
     return {number,activity,amount};
   }
@@ -424,7 +424,7 @@
           }
           const paymentData={...empty(),...paymentDoc.data()};
           const invoiceData=sameMonth?paymentData:{...empty(),...invoiceDoc.data()};
-          row.microInvoice=applyBankInvoice(paymentData,invoiceData,row,number);
+          row.microInvoice={...applyBankInvoice(paymentData,invoiceData,row,number),invoicePeriod};
           row.ignorerRapprochement=true;
           transaction.set(ledger,emmaMicroFirestoreData({banque:JSON.stringify(rows)}),emmaMicroFirestoreData({merge:true}));
           transaction.set(paymentRef,emmaMicroFirestoreData(paymentData));
@@ -443,6 +443,281 @@
     };
   }
 
+
+  // Micro uniquement : la suppression et ses conséquences sont enregistrées
+  // ensemble, depuis le document bancaire courant (pas depuis un onglet périmé).
+  const bankFields=['banque','caisse','fixes','variables','chargesLissees'];
+  function readBankLedger(snapshot){
+    const value=snapshot.data()||{};
+    return Object.fromEntries(bankFields.map(key=>[key,JSON.parse(value[key]||'[]')]));
+  }
+  const bankLedgerRef=()=>emmaMicroOwner.collection('modules').doc('micro-comptabilite');
+  const bankIds=rows=>new Set(rows.map(row=>String(row.id)));
+  const linkedCashIds=rows=>new Set(rows.flatMap(row=>(row.caisseIds||[]).map(String)));
+  function resetCashLink(row){
+    if(row.reglement==='ESP') row.depose=false;
+    else if(row.reglement==='CHQ') row.chqDepose=false;
+    else if(['VIR','PLANITY'].includes(row.reglement)){
+      row.rapprocheBanque=false;
+      // Planity et les chèques sont considérés payés indépendamment du dépôt.
+      if(row.reglement==='VIR') row.paye=false;
+    }
+  }
+  function recalcCharge(charge,rows,table){
+    const linked=rows.filter(row=>(charge.banqueIds||[]).map(String).includes(String(row.id)));
+    if(table==='chargesLissees'){
+      const latest=linked.map(row=>row.date).sort().at(-1)||'';
+      const total=linked.filter(row=>row.date.slice(0,7)===latest.slice(0,7)).reduce((n,row)=>n+Math.round(Number(row.montant)*100),0)/100;
+      charge.dernierPrelevement=latest;
+      charge.dernierMontantReel=total;
+      charge.ecartDernier=latest?Math.abs(total)-Math.abs(Number(charge.montantCycle||0)):0;
+    }else{
+      charge.montant=linked.reduce((n,row)=>n+Math.round(Number(row.montant)*100),0)/100;
+      charge.paye=linked.length>0;
+    }
+  }
+  function removeMissingChargeLinks(ledger){
+    const valid=bankIds(ledger.banque);
+    let count=0;
+    for(const table of ['fixes','variables','chargesLissees']){
+      for(const charge of ledger[table]){
+        if(!Array.isArray(charge.banqueIds)||!charge.banqueIds.length) continue;
+        const remaining=charge.banqueIds.filter(id=>valid.has(String(id)));
+        if(remaining.length===charge.banqueIds.length) continue;
+        count+=charge.banqueIds.length-remaining.length;
+        charge.banqueIds=remaining;
+        recalcCharge(charge,ledger.banque,table);
+      }
+    }
+    return count;
+  }
+  function removeBankMovement(ledger,id){
+    const old=ledger.banque.find(row=>String(row.id)===String(id));
+    if(!old) throw Error('Cette opération a déjà été supprimée.');
+    const before=ledger.banque;
+    ledger.banque=before.filter(row=>String(row.id)!==String(id));
+    const remaining=linkedCashIds(ledger.banque);
+    const removed=new Set((old.caisseIds||[]).map(String));
+    for(const row of ledger.caisse){
+      if(removed.has(String(row.id))&&!remaining.has(String(row.id))) resetCashLink(row);
+    }
+    // Les charges peuvent aussi être rapprochées automatiquement par nom/mois
+    // sans banqueIds. Retirer également ce paiement implicite.
+    const allCharges=[...ledger.fixes,...ledger.variables,...ledger.chargesLissees];
+    for(const table of ['fixes','variables']){
+      for(const charge of ledger[table]){
+        if((charge.banqueIds||[]).length||charge.mois!==old.date.slice(0,7)) continue;
+        const matches=row=>{
+          if(Number(row.montant)>=0||row.date.slice(0,7)!==charge.mois) return false;
+          if(table==='variables') return !['REDEVANCE','TVA','ACHAT'].includes(charge.nom)&&row.nom===charge.nom;
+          const owner=allCharges.find(c=>(c.banqueIds||[]).map(String).includes(String(row.id)));
+          return owner?owner===charge:!row.ignorerRapprochement&&normalizeNom(row.nom||'')===normalizeNom(charge.nom||'')&&
+            ledger.fixes.find(c=>c.mois===charge.mois&&normalizeNom(c.nom||'')===normalizeNom(charge.nom||''))===charge;
+        };
+        if(!matches(old)) continue;
+        const rows=ledger.banque.filter(matches);
+        charge.montant=rows.reduce((n,row)=>n+Math.round(Number(row.montant)*100),0)/100;
+        charge.paye=rows.length>0;
+      }
+    }
+    removeMissingChargeLinks(ledger);
+    if(old.categorie==='ACHATS'){
+      const month=old.date.slice(0,7);
+      const charge=ledger.variables.find(row=>row.nom==='ACHAT'&&row.mois===month);
+      if(charge){
+        charge.banqueIds=ledger.banque.filter(row=>row.date.slice(0,7)===month&&row.categorie==='ACHATS'&&Number(row.montant)!==0).map(row=>row.id);
+        recalcCharge(charge,ledger.banque,'variables');
+      }
+    }
+    return old;
+  }
+  function ledgerPatch(ledger,fields=bankFields){
+    return emmaMicroFirestoreData(Object.fromEntries(fields.map(key=>[key,JSON.stringify(ledger[key])])));
+  }
+  function acceptLedger(ledger,fields=bankFields){
+    for(const key of fields) DB[key]=ledger[key];
+  }
+  async function findInvoicePeriod(number,paymentPeriod){
+    // Les nouveaux liens mémorisent le mois exact. Pour les anciens liens,
+    // rechercher la facture émise (numéro unique), sans modifier les documents.
+    const collection=emmaMicroOwner.collection('modules');
+    if(typeof collection.get==='function'){
+      const snapshot=await collection.get();
+      const periods=snapshot.docs.filter(doc=>/^microAccounting-\d{4}-\d{2}$/.test(doc.id)
+        &&(doc.data()?.invoices||[]).some(invoice=>invoice.number===number)).map(doc=>doc.id.slice(-7));
+      if(periods.length===1) return periods[0];
+      throw Error('Impossible de retrouver de façon certaine la facture '+number+'.');
+    }
+    const year=number.match(/^MIC-(\d{4})-/)?.[1];
+    const periods=[...new Set([paymentPeriod,...(year?Array.from({length:12},(_,i)=>year+'-'+String(i+1).padStart(2,'0')):[])])];
+    const snapshots=await Promise.all(periods.map(period=>getMonth(period).get()));
+    const found=periods.filter((_,i)=>(snapshots[i].data()?.invoices||[]).some(invoice=>invoice.number===number));
+    if(found.length!==1) throw Error('Impossible de retrouver la facture '+number+'.');
+    return found[0];
+  }
+  const originalDeleteBank=delEntry;
+  let bankDeleting=false;
+  delEntry=async function(table,id){
+    if(table!=='banque') return originalDeleteBank.apply(this,arguments);
+    if(bankDeleting||!chargementReussi) return;
+    const displayed=DB.banque.find(row=>String(row.id)===String(id));
+    if(!displayed) return;
+    if(!confirm('Supprimer '+displayed.nom+' ('+money(Math.round(Number(displayed.montant)*100))+') et annuler ses rapprochements ? Les prestations et factures elles-mêmes seront conservées.')) return;
+    bankDeleting=true;
+    try{
+      while(autoRapprochGlobalEnCours) await autoRapprochGlobalEnCours;
+      const reference=bankLedgerRef();
+      const period=displayed.date.slice(0,7);
+      const paymentRef=getMonth(period);
+      const paymentSnapshot=await paymentRef.get();
+      const receiptList=(paymentSnapshot.data()?.receipts||[]).filter(row=>String(row.bankId)===String(id));
+      if(receiptList.some(row=>row.bankLinkManual===undefined)&&!confirm('Un ancien règlement lié ne précise pas s’il avait été saisi manuellement. Confirmer aussi l’annulation de ce règlement et la mise à jour du solde de la facture ?')) return;
+      const invoiceNumbers=[...new Set([displayed.microInvoice?.number,...receiptList.map(row=>row.invoice)].filter(Boolean))];
+      const invoicePeriods=new Map();
+      for(const number of invoiceNumbers){
+        const known=displayed.microInvoice?.number===number?displayed.microInvoice.invoicePeriod:undefined;
+        invoicePeriods.set(number,known||receiptList.find(row=>row.invoice===number)?.invoicePeriod||await findInvoicePeriod(number,period));
+      }
+      const updated=await db.runTransaction(async transaction=>{
+        const periods=[...new Set([period,...invoicePeriods.values()])];
+        const [snapshot,...documents]=await Promise.all([transaction.get(reference),...periods.map(p=>transaction.get(getMonth(p)))]);
+        const ledger=readBankLedger(snapshot);
+        const old=ledger.banque.find(row=>String(row.id)===String(id));
+        if(!old||old.date!==displayed.date||old.montant!==displayed.montant||JSON.stringify(old.microInvoice||null)!==JSON.stringify(displayed.microInvoice||null)) throw Error('La ligne a changé. Recharge la page avant de réessayer.');
+        const monthly=new Map(periods.map((p,i)=>[p,{...empty(),...documents[i].data()}]));
+        const payment=monthly.get(period);
+        const linked=payment.receipts.filter(row=>String(row.bankId)===String(id));
+        if(old.microInvoice&&!linked.some(row=>row.invoice===old.microInvoice.number)) throw Error('Le règlement associé est introuvable. Aucune suppression effectuée.');
+        const changed=new Set();
+        for(const receipt of linked){
+          if(receipt.invoice&&!invoicePeriods.has(receipt.invoice)) throw Error('Un rapprochement a changé. Recharge la page.');
+          if(receipt.bankLinkManual===true){
+            delete receipt.bankLinkManual;
+            receipt.bankId='';
+          }else{
+            if(receipt.invoice){
+              const p=invoicePeriods.get(receipt.invoice);
+              const invoice=monthly.get(p).invoices.find(row=>row.number===receipt.invoice);
+              if(!invoice||Number(invoice.paid||0)<Number(receipt.amount)) throw Error('Le montant réglé de la facture ne correspond pas. Aucune suppression effectuée.');
+              invoice.paid=Number(invoice.paid||0)-Number(receipt.amount);
+              changed.add(p);
+            }
+            payment.receipts=payment.receipts.filter(row=>row!==receipt);
+          }
+          changed.add(period);
+        }
+        if(Array.isArray(payment.bank)&&payment.bank.some(row=>String(row.id)===String(id))){
+          payment.bank=payment.bank.filter(row=>String(row.id)!==String(id));
+          changed.add(period);
+        }
+        removeBankMovement(ledger,id);
+        transaction.set(reference,ledgerPatch(ledger),emmaMicroFirestoreData({merge:true}));
+        for(const p of changed) transaction.set(getMonth(p),emmaMicroFirestoreData(monthly.get(p)));
+        return ledger;
+      });
+      acceptLedger(updated);
+      renderAll();
+      if(current) await refresh();
+      toast('✓ Ligne supprimée et rapprochements annulés');
+    }catch(error){
+      console.error('Suppression bancaire Micro',error);
+      toast('⚠ '+(error.code?'Suppression impossible. Réessaie.':error.message));
+    }finally{bankDeleting=false;}
+  };
+
+
+  // Le dépôt manuel historique ne mémorisait pas la ligne bancaire.
+  // En Micro, enregistrer les deux côtés dans la même transaction.
+  valDepot=async function(){
+    if(bankDeleting||!chargementReussi) return;
+    const checks=[...document.querySelectorAll('#depList input:checked')];
+    if(!checks.length){closeMo('depotModal');return;}
+    const ids=new Set(checks.map(check=>String(check.value)));
+    const movementId=currentDepotBanqueId;
+    const mode=currentDepotType;
+    bankDeleting=true;
+    try{
+      while(autoRapprochGlobalEnCours) await autoRapprochGlobalEnCours;
+      const reference=bankLedgerRef();
+      const ledger=await db.runTransaction(async transaction=>{
+        const fresh=readBankLedger(await transaction.get(reference));
+        const movement=fresh.banque.find(row=>String(row.id)===String(movementId));
+        if(!movement) throw Error('Le dépôt bancaire est introuvable.');
+        const others=linkedCashIds(fresh.banque.filter(row=>row!==movement));
+        const selected=fresh.caisse.filter(row=>ids.has(String(row.id)));
+        if(selected.length!==ids.size||selected.some(row=>row.reglement!==mode||others.has(String(row.id)))) throw Error('Une prestation a changé ou est déjà rapprochée.');
+        for(const row of selected) {
+          if(mode==='ESP') row.depose=true;
+          else row.chqDepose=true;
+        }
+        movement.caisseIds=[...new Set([...(movement.caisseIds||[]),...selected.map(row=>row.id)])];
+        transaction.set(reference,ledgerPatch(fresh,['banque','caisse']),emmaMicroFirestoreData({merge:true}));
+        return fresh;
+      });
+      acceptLedger(ledger);
+      closeMo('depotModal');
+      renderAll();
+      toast('✓ Dépôt enregistré et lié à la banque');
+    }catch(error){console.error(error);toast('⚠ '+(error.code?'Dépôt impossible. Réessaie.':error.message));}
+    finally{bankDeleting=false;}
+  };
+
+  // Pour les anciennes suppressions, les identifiants de charges sans opération
+  // bancaire sont une preuve certaine. Les anciennes marques de dépôt sans ID
+  // doivent en revanche être contrôlées par Emma avant d'être retirées.
+  async function repairOrphanCharges(){
+    const valid=bankIds(DB.banque);
+    if(!['fixes','variables','chargesLissees'].some(table=>DB[table].some(charge=>(charge.banqueIds||[]).some(id=>!valid.has(String(id)))))) return;
+    const fields=['fixes','variables','chargesLissees'];
+    const reference=bankLedgerRef();
+    const result=await db.runTransaction(async transaction=>{
+      const ledger=readBankLedger(await transaction.get(reference));
+      const count=removeMissingChargeLinks(ledger);
+      if(count) transaction.set(reference,ledgerPatch(ledger,fields),emmaMicroFirestoreData({merge:true}));
+      return {ledger,count};
+    });
+    acceptLedger(result.ledger,fields);
+    if(result.count) toast('✓ '+result.count+' ancien(s) lien(s) de charge supprimé(s)');
+  }
+
+  function reviewOrphanCash(){
+    const linked=linkedCashIds(DB.banque);
+    const candidates=DB.caisse.filter(row=>estLigneCaisseRapprochee(row)&&!linked.has(String(row.id)));
+    if(!candidates.length){toast('Aucune ligne de caisse à vérifier');return;}
+    setEditor('Vérifier les anciens rapprochements', '<p>Ces lignes de caisse sont marquées rapprochées mais n’ont plus de lien bancaire identifiable. Certaines peuvent être d’anciens dépôts valides. Coche uniquement celles dont le rapprochement doit être annulé.</p><form>'+
+      candidates.map(row=>'<label style="display:flex;align-items:center;gap:8px"><input style="width:auto" type="checkbox" name="cash" value="'+escape(row.id)+'">'+escape(row.date)+' · '+escape(row.nom)+' · '+escape(row.reglement)+' · '+money(Math.round(Number(row.montant)*100))+'</label>').join('')+
+      '<button class="btn bd">Annuler les rapprochements sélectionnés</button></form>',true);
+    editor.querySelector('form').onsubmit=async event=>{
+      event.preventDefault();
+      if(bankDeleting) return;
+      const ids=new Set(new FormData(event.target).getAll('cash'));
+      if(!ids.size) return;
+      bankDeleting=true;
+      try{
+        while(autoRapprochGlobalEnCours) await autoRapprochGlobalEnCours;
+        const reference=bankLedgerRef();
+        const ledger=await db.runTransaction(async transaction=>{
+          const fresh=readBankLedger(await transaction.get(reference));
+          const active=linkedCashIds(fresh.banque);
+          for(const row of fresh.caisse) if(ids.has(String(row.id))&&!active.has(String(row.id))) resetCashLink(row);
+          transaction.set(reference,ledgerPatch(fresh,['caisse']),emmaMicroFirestoreData({merge:true}));
+          return fresh;
+        });
+        acceptLedger(ledger);
+        closeEditor();
+        renderAll();
+        toast('✓ Rapprochements sélectionnés annulés');
+      }catch(error){console.error(error);setStatus('Impossible d’enregistrer. Réessaie.');}
+      finally{bankDeleting=false;}
+    };
+  }
+  const reviewButton=document.createElement('button');
+  reviewButton.type='button';
+  reviewButton.className='btn bg bsm';
+  reviewButton.textContent='Vérifier les anciens rapprochements';
+  reviewButton.onclick=reviewOrphanCash;
+  document.getElementById('view-banque').querySelector('.sh').append(reviewButton);
+
   const originalBank=renderBanque;
   renderBanque=function(){
     const result=originalBank.apply(this,arguments);
@@ -456,7 +731,8 @@
         const label=document.createElement('span');
         label.className='micro-billing-tag is-issued';
         label.textContent='Lié à '+row.microInvoice.number;
-        cell.replaceChildren(label);
+        const remove=cell.querySelector('button[onclick^="delEntry"]');
+        cell.replaceChildren(label,...(remove?[document.createTextNode(' '),remove]:[]));
       }else if(!row.caisseIds?.length){
         const button=document.createElement('button');
         button.type='button';
@@ -573,7 +849,10 @@
   const refreshTreasuryPlans=async()=>{
     treasuryPlans=(await settings().get()).data()?.treasuryPlans||{};
   };
-  window.emmaMicroLoadTreasuryPlans=refreshTreasuryPlans;
+  window.emmaMicroLoadTreasuryPlans=async()=>{
+    await repairOrphanCharges().catch(error=>console.error('Vérification des liens de charges',error));
+    await refreshTreasuryPlans();
+  };
 
   const defaultWithdrawalDates=new Map([
     ['loyer','Le 5'], ['loyerscialm','Le 5'], ['scialm','Le 5'],
