@@ -177,17 +177,109 @@ export function householdStyle(){
  @media(max-width:600px){.household-couple .couple-grid{grid-template-columns:minmax(0,1fr)}.household-couple .couple-panel{padding:13px}.household-couple .couple-toolbar{gap:4px}.household-couple button{padding:7px 9px}}
  `;
 }
-function printPlan(state,from,to,person){
- const result=forecasts(from,to,state);
- const node=el(document.body,'section',null,'household-print');el(node,'h1','Planning Maison · '+nameFor(state,person));el(node,'p',from+' – '+to);
+// Keep print pages readable even when a week is dense: cards use measured text estimates,
+// long days are split into consecutive cards rather than shrinking or omitting tasks.
+export function buildPrintPages(result,from,to,person){
+ const weekly=from!==to, width=weekly?43:90, limit=weekly?26:23;
+ const chunks=[];
+ const weight=t=>Math.max(1,Math.ceil((String(t.room).length+String(t.title).length+3)/width));
  for(let day=from;day<=to;day=dayOffset(day,1)){
   const rows=(result[day]||[]).filter(t=>t.person===person);
-  el(node,'h2',utc(day).toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'})+(state.plans?.[day]?'':' · prévision'));
-  if(!rows.length)el(node,'p','Aucune tâche prévue');
-  for(const t of rows)el(node,'p',(state.done?.[t.key]?'☑':'□')+'  '+t.room+' — '+t.title);
+  if(!rows.length){chunks.push({day,part:0,rows:[],units:4});continue;}
+  let part=0,units=3,items=[];
+  for(const task of rows){
+   const cost=weight(task);
+   if(items.length&&units+cost>limit){chunks.push({day,part:part++,rows:items,units});items=[];units=3;}
+   items.push(task);units+=cost;
+  }
+  chunks.push({day,part,rows:items,units});
  }
- const style=el(document.head,'style');style.textContent='.household-print{display:none}@media print{body>*:not(.household-print){display:none!important}.household-print{display:block!important;color:#111;background:white;font:12pt/1.35 Arial,sans-serif}.household-print h1{font-size:19pt}.household-print h2{font-size:14pt;break-after:avoid;margin:12pt 0 4pt}.household-print p{margin:2pt 0;break-inside:avoid}@page{margin:12mm}}';
- const cleanup=()=>{node.remove();style.remove()};window.addEventListener('afterprint',cleanup,{once:true});try{window.print()}catch(e){cleanup();throw e;}
+ const lines=[];
+ for(let i=0;i<chunks.length;i+=weekly?2:1){
+  const cards=chunks.slice(i,i+(weekly?2:1));
+  lines.push({cards,units:Math.max(...cards.map(x=>x.units))+1});
+ }
+ const pages=[];let current=[],height=0;
+ for(const line of lines){
+  if(current.length&&height+line.units>(weekly?28:24)){pages.push(current);current=[];height=0;}
+  current.push(line.cards);height+=line.units;
+ }
+ if(current.length)pages.push(current);
+ return pages;
+}
+function printPlan(state,from,to,person){
+ const result=forecasts(from,to,state),weekly=from!==to, pages=buildPrintPages(result,from,to,person);
+ const node=el(document.body,'section',null,'household-print');
+ const dateLabel=day=>utc(day).toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
+ const headingDate=day=>utc(day).toLocaleDateString('fr-FR',{weekday:'long',timeZone:'UTC'});
+ const shortDate=day=>utc(day).toLocaleDateString('fr-FR',{day:'2-digit',month:'short',timeZone:'UTC'}).replace('.','');
+ for(let i=0;i<pages.length;i++){
+  const sheet=el(node,'article',null,'hp-sheet '+(weekly?'hp-week':'hp-day'));
+  const mast=el(sheet,'header',null,'hp-mast');
+  el(mast,'span','EMMA OS / MAISON','hp-brand');
+  el(mast,'span',weekly?dateLabel(from)+' – '+dateLabel(to):dateLabel(from),'hp-range');
+  el(sheet,'h1',weekly?'La semaine de '+nameFor(state,person):'Planning de '+nameFor(state,person));
+  const subtitle=el(sheet,'div',null,'hp-subtitle');
+  el(subtitle,'span',weekly?'Planning hebdomadaire':'Planning du jour');
+  if(pages.length>1)el(subtitle,'span','Page '+(i+1)+' / '+pages.length);
+  for(const cards of pages[i]){
+   const line=el(sheet,'div',null,'hp-row');
+   for(const chunk of cards){
+    const card=el(line,'section',null,'hp-card');
+    const header=el(card,'header',null,'hp-card-head');
+    el(header,'h2',headingDate(chunk.day)+(chunk.part?' · suite':''));
+    el(header,'span',shortDate(chunk.day),'hp-date');
+    if(!state.plans?.[chunk.day])el(card,'p','Prévision','hp-preview');
+    if(!chunk.rows.length)el(card,'p','Aucune tâche prévue','hp-empty');
+    for(const task of chunk.rows){
+     const row=el(card,'div',null,'hp-task');
+     const check=el(row,'span',state.done?.[task.key]?'✓':'','hp-check');
+     check.setAttribute('aria-label',state.done?.[task.key]?'Faite':'À cocher');
+     const label=el(row,'span',null,'hp-label');
+     el(label,'span',task.room+' · ','hp-room');el(label,'span',task.title);
+    }
+   }
+  }
+  const notes=el(sheet,'section',null,'hp-notes');
+  el(notes,'h2','Notes / À reporter');
+  el(notes,'div',null,'hp-writing-line');el(notes,'div',null,'hp-writing-line');
+ }
+ const style=el(document.head,'style');style.textContent=`
+ .household-print{display:none}
+ @media print{
+  @page{size:A4 portrait;margin:12mm}
+  html,body{background:white!important;overflow:visible!important;height:auto!important;margin:0!important;padding:0!important}
+  body>*:not(.household-print){display:none!important}
+  .household-print{display:block!important;background:white;color:#263342;font:10.5pt/1.35 Arial,sans-serif;width:100%;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .household-print *{box-sizing:border-box}
+  .household-print .hp-sheet{break-after:page;page-break-after:always}
+  .household-print .hp-sheet:last-child{break-after:auto;page-break-after:auto}
+  .household-print .hp-mast{display:flex;align-items:center;justify-content:space-between;gap:6mm;padding-bottom:3mm;border-bottom:.25mm solid #d6dfde}
+  .household-print .hp-brand{font-size:9pt;letter-spacing:1.6pt;color:#31536a;white-space:nowrap}
+  .household-print .hp-range{font-size:9pt;color:#63717b;text-align:right}
+  .household-print h1{font:400 23pt/1.18 Georgia,serif;color:#273d4c;margin:4mm 0 1.4mm}
+  .household-print .hp-subtitle{display:flex;justify-content:space-between;font-size:9pt;color:#63717b;margin-bottom:5mm}
+  .household-print .hp-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4mm;margin-bottom:4mm;break-inside:avoid;page-break-inside:avoid}
+  .household-print .hp-day .hp-row{grid-template-columns:1fr}
+  .household-print .hp-card{border:.25mm solid #d6dfde;border-top:.9mm solid #7e9a98;padding:3mm 3.5mm 2mm;min-width:0;break-inside:avoid;page-break-inside:avoid}
+  .household-print .hp-card-head{display:flex;gap:2mm;align-items:baseline;justify-content:space-between;margin-bottom:2mm;color:#304d4b}
+  .household-print .hp-card h2{font:600 11pt/1.3 Arial,sans-serif;text-transform:capitalize;margin:0}
+  .household-print .hp-date{font-size:9pt;color:#637674;white-space:nowrap;text-transform:uppercase}
+  .household-print .hp-preview,.household-print .hp-empty{font-size:9pt;color:#637674;margin:0 0 2mm}
+  .household-print .hp-task{display:flex;align-items:flex-start;gap:3mm;padding:2mm 0;border-bottom:.2mm solid #e6ebeb;break-inside:avoid;page-break-inside:avoid;min-height:8mm}
+  .household-print .hp-task:last-child{border-bottom:0}
+  .household-print .hp-check{flex:0 0 4.8mm;width:4.8mm;height:4.8mm;border:.35mm solid #587673;border-radius:.5mm;color:#304d4b;font:600 11pt/4mm Arial,sans-serif;text-align:center;margin-top:.2mm}
+  .household-print .hp-label{flex:1;overflow-wrap:anywhere;min-width:0}
+  .household-print .hp-room{color:#586c6c;font-size:9.5pt}
+  .household-print .hp-day .hp-task{padding:3mm 0;gap:4mm;font-size:12pt;min-height:10mm}
+  .household-print .hp-day .hp-check{flex-basis:5.5mm;width:5.5mm;height:5.5mm;font-size:12pt;line-height:4.8mm}
+  .household-print .hp-notes{margin-top:4mm;border:.25mm dashed #9eafab;padding:3mm 4mm;break-inside:avoid;page-break-inside:avoid}
+  .household-print .hp-notes h2{font:600 9pt/1.3 Arial,sans-serif;color:#47615f;letter-spacing:.7pt;text-transform:uppercase;margin:0 0 2mm}
+  .household-print .hp-writing-line{height:6mm;border-bottom:.25mm solid #d6dfde}
+ }`;
+ const cleanup=()=>{node.remove();style.remove()};
+ window.addEventListener('afterprint',cleanup,{once:true});
+ try{window.print()}catch(e){cleanup();throw e;}
 }
 export function renderPersonChecklist(parent,{day,state,person,onCheck,ui,rows,preview=false,redraw}){
  rows=(rows||occurrences(day,state,person)).filter(t=>t.person===person);
