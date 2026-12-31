@@ -289,6 +289,9 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
         parent.append(node);
         return node;
       };
+      const maison = add('button', 'Maison à deux', shortcuts, 'refonte-shortcut');
+      maison.type = 'button';
+      maison.onclick = () => goModule('maison');
       const compta = add('button', 'Ma compta', shortcuts, 'refonte-shortcut');
       compta.type = 'button';
       compta.onclick = () => goModule('compta');
@@ -567,10 +570,7 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
     };
 
     window.addEventListener('emma:planity-updated', refresh);
-    ouvrirMaisonDepuisHub = () => {
-      goHub();
-      document.getElementById('hub-planning-mini')?.querySelector('[data-open-quiz]')?.click();
-    };
+    ouvrirMaisonDepuisHub = () => goModule('maison');
 
     renderHistoriqueNutritionGlow = function (date) {
       oldHistory(date);
