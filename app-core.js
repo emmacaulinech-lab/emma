@@ -6471,7 +6471,10 @@ async function importerMouvement(i){
   if(m.liaisonId){
     if(m.liaisonId.startsWith('prest_')){
       const prestation=DB.caisse.find(t=>t.id===m.liaisonId.replace('prest_',''));
-      if(prestation) prestation.rapprocheBanque=true;
+      if(prestation){
+        prestation.rapprocheBanque=true;
+        if(emmaMicroFrame) mouvement.caisseIds=[prestation.id];
+      }
     } else if(m.liaisonId.startsWith('charge_fixe_')){
       const charge=DB.fixes.find(c=>c.id===m.liaisonId.replace('charge_fixe_',''));
       lierChargeImporteeAuMouvement(charge,mouvement);
@@ -6508,7 +6511,10 @@ async function importerTousMouvements(){
     if(m.liaisonId){
       if(m.liaisonId.startsWith('prest_')){
         const prestation=DB.caisse.find(t=>t.id===m.liaisonId.replace('prest_',''));
-        if(prestation) prestation.rapprocheBanque=true;
+        if(prestation){
+        prestation.rapprocheBanque=true;
+        if(emmaMicroFrame) mouvement.caisseIds=[prestation.id];
+      }
       } else if(m.liaisonId.startsWith('charge_fixe_')){
         const charge=DB.fixes.find(c=>c.id===m.liaisonId.replace('charge_fixe_',''));
         lierChargeImporteeAuMouvement(charge,mouvement);
