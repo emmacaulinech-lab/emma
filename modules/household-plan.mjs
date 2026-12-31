@@ -72,9 +72,9 @@ function compute(day,state,last){
   const rows=candidates.filter(t=>t.person===p);
   const daily=rows.filter(t=>t.frequency===1);out.push(...daily);
   const rest=rows.filter(t=>t.frequency!==1);
-  const weekend=[0,6].includes(utc(day).getUTCDay());
+  const restDay=[0,1].includes(utc(day).getUTCDay());
   // Urgent repeats first, and a modest extra workload. Large tasks preferentially on rest days for person E.
-  const budget=p==='B'?55:weekend?65:20;
+  const budget=p==='B'?55:restDay?65:20;
   const urgent=t=>diff(t.due,day)+(typeof t.frequency==='number'&&t.frequency<=4?10:0);
   rest.sort((a,b)=>urgent(b)-urgent(a)||a.firstOffset-b.firstOffset||a.id.localeCompare(b.id));
   const selected=[];let used=0;
@@ -84,8 +84,8 @@ function compute(day,state,last){
     const score=t=>urgent(t)+(selected.some(s=>s.method===t.method)?4:selected.some(s=>s.room===t.room)?2:0);
     return score(b)-score(a)||a.id.localeCompare(b.id)
    });
-   const t=rest.shift(),late=diff(t.due,day);
-   if(p==='E'&&!weekend&&t.duration>=15&&late<6)continue;
+   const t=rest.shift();
+   if(p==='E'&&!restDay&&t.duration>=15)continue;
    if(used+t.duration>budget&&selected.length)continue;
    selected.push(t);used+=t.duration;
   }
