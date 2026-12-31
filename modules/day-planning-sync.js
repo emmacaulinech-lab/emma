@@ -1,4 +1,4 @@
-const fields = ['days', 'pending', 'completed', 'laundry', 'quizStart', 'homeCatalog']
+const fields = ['days', 'pending', 'completed', 'laundry', 'quizStart', 'homeCatalog', 'household']
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 function snapshot(state) {
@@ -75,7 +75,7 @@ export function connectPlanningSync(state, { exchange, cache, receive, isCurrent
         baseline = snapshot(state)
       }
       cache()
-      status('')
+      status('', Boolean(queue.seed||queue.changes.length))
       if (changed) receive()
     } catch {
       if (isCurrent()) status('Synchronisation du planning indisponible. Tes changements restent sur cet appareil.')

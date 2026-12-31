@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const homeModule = import('./modules/day-planning-home.js?v=52');
+  const homeModule = import('./modules/day-planning-home.js?v=53');
   const glowModule = import('./modules/day-planning-glow.js?v=36');
   syncAgendaVersJournal = async function (rows = agendaData, day = document.getElementById('agenda-date')?.value || new Date().toLocaleDateString('sv-SE', {timeZone:'Europe/Paris'})) {
     const account = userRef;
@@ -28,6 +28,23 @@
     const oldHistory = renderHistoriqueNutritionGlow;
 
     const mounted = new WeakMap();
+    let archivingOwner=null;
+    function archiveMaisonOnce(cutoff){
+      if(!currentUser||!userRef||!chargementReussi||!DB.journal||DB.journal.maisonCoupleVersion===1||archivingOwner===userRef)return;
+      const owner=userRef,previous=DB.journal,next=home.archiveLegacyJournal(previous,cutoff);
+      if(!next)return;
+      archivingOwner=owner;
+      // The versioned journal writer creates a new immutable snapshot; old source remains accessible.
+      void saveJournalAfter(()=>{
+        DB.journal=next;
+        return ()=>{if(userRef===owner&&DB.journal===next)DB.journal=previous};
+      }).then(()=>{
+        if(userRef!==owner)return;
+        if(document.getElementById('module-maison')?.style.display==='flex')renderMaisonModule();
+      }).catch(error=>{
+        if(userRef===owner){console.warn('Archives Maison : sauvegarde à réessayer',error);toast('Archives Maison : sauvegarde à réessayer. Les anciennes données sont conservées.');}
+      }).finally(()=>{if(archivingOwner===owner)archivingOwner=null});
+    }
     const refresh = () => {
       if (document.getElementById('hubPage')?.style.display === 'flex' ||
           document.getElementById('module-journal')?.style.display === 'flex') renderHubPlanningMini();
@@ -369,6 +386,8 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
         uid,
         care:window.EmmaPersonalCare,
         journal: () => DB.journal,
+        openHousehold: () => goModule('maison'),
+        onHouseholdReady: archiveMaisonOnce,
         planning: day => DB.journal.planning?.[day] || [],
         formations: trainingFor,
         trainingStarts: day => trainingFor(day, true),
@@ -475,7 +494,7 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
       window.addEventListener('focus', workspace.maybePrompt)
       window.addEventListener('online', workspace.sync)
       document.addEventListener('visibilitychange', workspace.maybePrompt)
-      mounted.set(mini, { owner, refresh() {
+      mounted.set(mini, { owner, workspace, refresh() {
         workspace.refresh()
         queueMicrotask(workspace.maybePrompt)
       }, dispose() {
@@ -488,6 +507,28 @@ Réponds uniquement par le tableau JSON exhaustif, trié par date et heure de d�
       queueMicrotask(workspace.maybePrompt)
     };
 
+    renderMaisonModule = function () {
+      const page=document.querySelector('#module-maison .maison-page');
+      if(!page)return;
+      let root=page.querySelector('#maison-couple');
+      if(!root){root=document.createElement('section');root.id='maison-couple';page.append(root);}
+      for(const child of page.children)if(child!==root)child.style.display='none';
+      const sticky=document.getElementById('maison-sticky-add');if(sticky)sticky.style.display='none';
+      root.textContent='Chargement du planning Maison…';
+      if(!currentUser||!DB.journal)return;
+      renderHubPlanningMini();
+      const instance=mounted.get(document.getElementById('hub-planning-mini'));
+      if(instance?.owner===userRef)instance.workspace.showHousehold(root);
+    };
+    const oldJournalTasks=renderJTaches;
+    renderJTaches=function(){
+      oldJournalTasks.apply(this,arguments);
+      const target=document.getElementById('jview-taches');
+      if(target&&!target.querySelector('[data-maison-couple]')){
+        const button=document.createElement('button');button.type='button';button.className='btn bd';button.dataset.maisonCouple='true';button.textContent='Maison à deux';button.onclick=()=>goModule('maison');target.prepend(button);
+      }
+    };
+    if(document.getElementById('module-maison')?.style.display==='flex')renderMaisonModule();
     window.emmaPlanningRefonteActive = true;
     renderJAujourdhui = function () {
       if (!currentUser || !DB.journal) return oldJournalDay.apply(this, arguments);
