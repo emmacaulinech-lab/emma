@@ -1,7 +1,7 @@
 // Read-only utility: intended for integration into the authenticated legacy workspace
 // after security review. Do not initialize a production Firebase session in the preview.
 const COLLECTIONS=['modules','data','settings','factures'];
-const accountingModule=id=>/^(?:comptabilite|micro-|microAccounting(?:Settings|-\d{4}-\d{2})|microInvoiceCounter-\d{4}|microPlanitySasDeposits|microPreparation)/.test(id)&&!id.startsWith('essai-');
+const accountingModule=id=>/^(?:comptabilite|boutique|agenda|micro-|microAccounting(?:Settings|-\d{4}-\d{2})|microInvoiceCounter-\d{4}|microPlanitySasDeposits|microPreparation)/.test(id)&&!id.startsWith('essai-');
 const ownsDocument=(collection,id)=>collection==='modules'?accountingModule(id):collection==='data'?['main','caisse_virtuelle','micro-caisse_virtuelle'].includes(id):collection==='settings'?['params','micro-params'].includes(id):collection==='factures';
 function canonical(value){if(value===null||typeof value!=='object')return value;if(Array.isArray(value))return value.map(canonical);return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])]));}
 export const stableJson=value=>JSON.stringify(canonical(value));
@@ -30,11 +30,23 @@ export async function collectAccountingBackup(readCollection,context={}){
    if(ownsDocument(col,entry.id))documents.push({path:col+'/'+entry.id,data:serialize(entry.data)});
   }
  }
+ // Explicit optional reader for separately authenticated account data.
+ // Never infer credentials, silently substitute cached data or label these sources complete.
+ let externalCoverage='not-verified';
+ if(typeof context.readOtherSources==='function'){
+  const extra=await context.readOtherSources();
+  if(!extra||!Array.isArray(extra.documents))throw Error('Sources complémentaires non confirmées.');
+  for(const entry of extra.documents){
+   if(typeof entry.path!=='string'||!/^external\/[a-zA-Z0-9_-]+\/.+/.test(entry.path)||!entry.data||typeof entry.data!=='object')throw Error('Source complémentaire invalide.');
+   documents.push({path:entry.path,data:serialize(entry.data)});
+  }
+  externalCoverage='provided-not-verified-for-completeness';
+ }
  documents.sort((a,b)=>a.path.localeCompare(b.path));
  if(!documents.some(x=>x.path==='modules/comptabilite')&&!documents.some(x=>x.path==='data/main'))throw Error('Comptabilité source introuvable : sauvegarde refusée.');
  const paths=documents.map(d=>d.path);
  if(new Set(paths).size!==paths.length)throw Error('Document dupliqué.');
- const payload={format:'emma-accounting-backup-v1',exportedAt:new Date().toISOString(),source:context.source||'authenticated-own-workspace',documents,coverage:{collections:COLLECTIONS,externalProjects:'not-verified',storageAttachments:'not-verified'}};
+ const payload={format:'emma-accounting-backup-v1',exportedAt:new Date().toISOString(),source:context.source||'authenticated-own-workspace',documents,coverage:{collections:COLLECTIONS,externalProjects:externalCoverage,storageAttachments:'not-verified'}};
  return {...payload,sha256:await checksum(payload)};
 }
 export async function verifyAccountingBackup(file){if(!file||file.format!=='emma-accounting-backup-v1'||!Array.isArray(file.documents))return false;const {sha256,...payload}=file;return typeof sha256==='string'&&sha256===await checksum(payload);}

@@ -1,0 +1,2211 @@
+{
+  "sourceSHA256": "bd6fd8ec122c2ae88f82065f20838c593ba7ca87860cdc7b9a8532e0d19d90bc",
+  "legacyBytes": 1755459,
+  "candidateBytes": 383122,
+  "declarations": 308,
+  "dependencyBoundaries": [
+    "DB",
+    "PARAMS",
+    "ajouterMessageAssistantEmma",
+    "emmaMicroFrame",
+    "fetchIAAvecLoaderEmma",
+    "ouvrirAssistantEmma",
+    "renderHubOverview",
+    "sauvegarderAgendaImporte",
+    "sauvegarderChampSeul",
+    "sauvegarderChampsComptabiliteEmma",
+    "saveAll",
+    "saveParams",
+    "setEmmaNav",
+    "syncAgendaVersJournal",
+    "userRef"
+  ],
+  "sourceRanges": [
+    {
+      "names": [
+        "applyParamsToUI"
+      ],
+      "start": 3385,
+      "end": 3395
+    },
+    {
+      "names": [
+        "enregistrerSoldeInitial"
+      ],
+      "start": 3442,
+      "end": 3451
+    },
+    {
+      "names": [
+        "updateParam"
+      ],
+      "start": 3453,
+      "end": 3471
+    },
+    {
+      "names": [
+        "saveEntry_fb"
+      ],
+      "start": 3473,
+      "end": 3490
+    },
+    {
+      "names": [
+        "savePrestations"
+      ],
+      "start": 3492,
+      "end": 3494
+    },
+    {
+      "names": [
+        "MOIS"
+      ],
+      "start": 3499,
+      "end": 3499
+    },
+    {
+      "names": [
+        "MC"
+      ],
+      "start": 3500,
+      "end": 3500
+    },
+    {
+      "names": [
+        "CAT_BANQUE"
+      ],
+      "start": 3501,
+      "end": 3501
+    },
+    {
+      "names": [
+        "NOW"
+      ],
+      "start": 3502,
+      "end": 3502
+    },
+    {
+      "names": [
+        "dashM",
+        "dashY"
+      ],
+      "start": 3503,
+      "end": 3503
+    },
+    {
+      "names": [
+        "fa"
+      ],
+      "start": 3505,
+      "end": 3505
+    },
+    {
+      "names": [
+        "fm"
+      ],
+      "start": 3506,
+      "end": 3506
+    },
+    {
+      "names": [
+        "dlbl"
+      ],
+      "start": 3507,
+      "end": 3507
+    },
+    {
+      "names": [
+        "dm"
+      ],
+      "start": 3508,
+      "end": 3508
+    },
+    {
+      "names": [
+        "mf"
+      ],
+      "start": 3509,
+      "end": 3509
+    },
+    {
+      "names": [
+        "mc"
+      ],
+      "start": 3510,
+      "end": 3510
+    },
+    {
+      "names": [
+        "inM"
+      ],
+      "start": 3511,
+      "end": 3511
+    },
+    {
+      "names": [
+        "prevMois"
+      ],
+      "start": 3512,
+      "end": 3512
+    },
+    {
+      "names": [
+        "nextMoisStr"
+      ],
+      "start": 3513,
+      "end": 3513
+    },
+    {
+      "names": [
+        "genId"
+      ],
+      "start": 3514,
+      "end": 3514
+    },
+    {
+      "names": [
+        "bdg"
+      ],
+      "start": 3516,
+      "end": 3519
+    },
+    {
+      "names": [
+        "ptag"
+      ],
+      "start": 3520,
+      "end": 3520
+    },
+    {
+      "names": [
+        "tooltip"
+      ],
+      "start": 3521,
+      "end": 3521
+    },
+    {
+      "names": [
+        "supprimerSemaine"
+      ],
+      "start": 3527,
+      "end": 3547
+    },
+    {
+      "names": [
+        "semainesDuMois"
+      ],
+      "start": 3549,
+      "end": 3581
+    },
+    {
+      "names": [
+        "modifierDatesSemaine"
+      ],
+      "start": 3583,
+      "end": 3685
+    },
+    {
+      "names": [
+        "inSem"
+      ],
+      "start": 3687,
+      "end": 3691
+    },
+    {
+      "names": [
+        "caNet"
+      ],
+      "start": 3696,
+      "end": 3710
+    },
+    {
+      "names": [
+        "redevanceAcomptesSas"
+      ],
+      "start": 3712,
+      "end": 3715
+    },
+    {
+      "names": [
+        "redevDeposee"
+      ],
+      "start": 3717,
+      "end": 3725
+    },
+    {
+      "names": [
+        "redevDue"
+      ],
+      "start": 3727,
+      "end": 3742
+    },
+    {
+      "names": [
+        "tvaCollectee"
+      ],
+      "start": 3745,
+      "end": 3749
+    },
+    {
+      "names": [
+        "tvaDed"
+      ],
+      "start": 3750,
+      "end": 3762
+    },
+    {
+      "names": [
+        "tvaNette"
+      ],
+      "start": 3763,
+      "end": 3763
+    },
+    {
+      "names": [
+        "apprentissageAutoEnCoursEmma"
+      ],
+      "start": 3768,
+      "end": 3768
+    },
+    {
+      "names": [
+        "appliquerRapprochementsApprisEmma"
+      ],
+      "start": 3770,
+      "end": 3813
+    },
+    {
+      "names": [
+        "autoRapproch"
+      ],
+      "start": 3815,
+      "end": 3861
+    },
+    {
+      "names": [
+        "autoRapprochGlobalEnCours"
+      ],
+      "start": 3866,
+      "end": 3866
+    },
+    {
+      "names": [
+        "autoRapprochRelanceDemandee"
+      ],
+      "start": 3867,
+      "end": 3867
+    },
+    {
+      "names": [
+        "lancerAutoRapprochComptaSansDoublon"
+      ],
+      "start": 3869,
+      "end": 3885
+    },
+    {
+      "names": [
+        "nomOngletComptaActif"
+      ],
+      "start": 3887,
+      "end": 3889
+    },
+    {
+      "names": [
+        "renderOngletCompta"
+      ],
+      "start": 3891,
+      "end": 3916
+    },
+    {
+      "names": [
+        "goTab"
+      ],
+      "start": 3918,
+      "end": 3933
+    },
+    {
+      "names": [
+        "renderAll"
+      ],
+      "start": 3935,
+      "end": 3941
+    },
+    {
+      "names": [
+        "popSelects"
+      ],
+      "start": 3943,
+      "end": 3956
+    },
+    {
+      "names": [
+        "conseilsFinanciersEmma"
+      ],
+      "start": 3961,
+      "end": 3961
+    },
+    {
+      "names": [
+        "cleLibelleFinancierEmma"
+      ],
+      "start": 3963,
+      "end": 3968
+    },
+    {
+      "names": [
+        "moisEcoulesEmma"
+      ],
+      "start": 3970,
+      "end": 3973
+    },
+    {
+      "names": [
+        "genererConseilsFinanciersEmma"
+      ],
+      "start": 3975,
+      "end": 4061
+    },
+    {
+      "names": [
+        "renderConseilsFinanciersEmma"
+      ],
+      "start": 4063,
+      "end": 4072
+    },
+    {
+      "names": [
+        "ouvrirConseilLissageEmma"
+      ],
+      "start": 4074,
+      "end": 4083
+    },
+    {
+      "names": [
+        "ignorerConseilFinancierEmma"
+      ],
+      "start": 4085,
+      "end": 4092
+    },
+    {
+      "names": [
+        "dashD"
+      ],
+      "start": 4094,
+      "end": 4094
+    },
+    {
+      "names": [
+        "renderDash"
+      ],
+      "start": 4096,
+      "end": 4355
+    },
+    {
+      "names": [
+        "estLigneCaisseRapprochee"
+      ],
+      "start": 4360,
+      "end": 4365
+    },
+    {
+      "names": [
+        "estMouvementBanqueRapproche"
+      ],
+      "start": 4367,
+      "end": 4374
+    },
+    {
+      "names": [
+        "limiteCaisseAfficheeEmma"
+      ],
+      "start": 4376,
+      "end": 4376
+    },
+    {
+      "names": [
+        "signatureFiltresCaisseEmma"
+      ],
+      "start": 4377,
+      "end": 4377
+    },
+    {
+      "names": [
+        "afficherPlusCaisseEmma"
+      ],
+      "start": 4379,
+      "end": 4382
+    },
+    {
+      "names": [
+        "toggleIgnorerRapprochement"
+      ],
+      "start": 4384,
+      "end": 4395
+    },
+    {
+      "names": [
+        "renderCaisse"
+      ],
+      "start": 4397,
+      "end": 4481
+    },
+    {
+      "names": [
+        "togC"
+      ],
+      "start": 4483,
+      "end": 4486
+    },
+    {
+      "names": [
+        "limiteBanqueAfficheeEmma"
+      ],
+      "start": 4491,
+      "end": 4491
+    },
+    {
+      "names": [
+        "signatureFiltresBanqueEmma"
+      ],
+      "start": 4492,
+      "end": 4492
+    },
+    {
+      "names": [
+        "afficherPlusBanqueEmma"
+      ],
+      "start": 4494,
+      "end": 4497
+    },
+    {
+      "names": [
+        "renderBanque"
+      ],
+      "start": 4499,
+      "end": 4603
+    },
+    {
+      "names": [
+        "renderChargesLissees"
+      ],
+      "start": 4608,
+      "end": 4631
+    },
+    {
+      "names": [
+        "renderFixes"
+      ],
+      "start": 4633,
+      "end": 4673
+    },
+    {
+      "names": [
+        "togF"
+      ],
+      "start": 4675,
+      "end": 4678
+    },
+    {
+      "names": [
+        "dupFixes"
+      ],
+      "start": 4680,
+      "end": 4693
+    },
+    {
+      "names": [
+        "renderVariables"
+      ],
+      "start": 4698,
+      "end": 4751
+    },
+    {
+      "names": [
+        "editPrevAuto"
+      ],
+      "start": 4753,
+      "end": 4763
+    },
+    {
+      "names": [
+        "changerMoisAutoEmma"
+      ],
+      "start": 4768,
+      "end": 4770
+    },
+    {
+      "names": [
+        "caisseFiltreeAutoEmma"
+      ],
+      "start": 4771,
+      "end": 4775
+    },
+    {
+      "names": [
+        "renderAuto"
+      ],
+      "start": 4776,
+      "end": 4902
+    },
+    {
+      "names": [
+        "resultatBrutMoisRecap"
+      ],
+      "start": 4907,
+      "end": 4943
+    },
+    {
+      "names": [
+        "cumulEspADeposerEmma"
+      ],
+      "start": 4945,
+      "end": 4949
+    },
+    {
+      "names": [
+        "renderRecap"
+      ],
+      "start": 4950,
+      "end": 5297
+    },
+    {
+      "names": [
+        "renderCompta"
+      ],
+      "start": 5304,
+      "end": 5349
+    },
+    {
+      "names": [
+        "normalizeNom"
+      ],
+      "start": 5355,
+      "end": 5357
+    },
+    {
+      "names": [
+        "detecterDoublonsClientes"
+      ],
+      "start": 5359,
+      "end": 5368
+    },
+    {
+      "names": [
+        "openFusionDoublons"
+      ],
+      "start": 5370,
+      "end": 5389
+    },
+    {
+      "names": [
+        "fusionnerDoublon"
+      ],
+      "start": 5391,
+      "end": 5399
+    },
+    {
+      "names": [
+        "renderClients"
+      ],
+      "start": 5401,
+      "end": 5442
+    },
+    {
+      "names": [
+        "openClient"
+      ],
+      "start": 5444,
+      "end": 5480
+    },
+    {
+      "names": [
+        "editClient"
+      ],
+      "start": 5482,
+      "end": 5488
+    },
+    {
+      "names": [
+        "delClient"
+      ],
+      "start": 5490,
+      "end": 5496
+    },
+    {
+      "names": [
+        "renderSettings"
+      ],
+      "start": 5501,
+      "end": 5523
+    },
+    {
+      "names": [
+        "showVeri"
+      ],
+      "start": 5525,
+      "end": 5654
+    },
+    {
+      "names": [
+        "addPrest"
+      ],
+      "start": 5656,
+      "end": 5664
+    },
+    {
+      "names": [
+        "editPrest"
+      ],
+      "start": 5666,
+      "end": 5672
+    },
+    {
+      "names": [
+        "delPrest"
+      ],
+      "start": 5674,
+      "end": 5679
+    },
+    {
+      "names": [
+        "exportData"
+      ],
+      "start": 5681,
+      "end": 5684
+    },
+    {
+      "names": [
+        "importData"
+      ],
+      "start": 5686,
+      "end": 5737
+    },
+    {
+      "names": [
+        "sessionImportHistoriqueNumbers"
+      ],
+      "start": 5741,
+      "end": 5741
+    },
+    {
+      "names": [
+        "echapperHtmlEmma"
+      ],
+      "start": 5743,
+      "end": 5745
+    },
+    {
+      "names": [
+        "chargerSheetJSEmma"
+      ],
+      "start": 5747,
+      "end": 5756
+    },
+    {
+      "names": [
+        "importerHistoriqueNumbers"
+      ],
+      "start": 5758,
+      "end": 5787
+    },
+    {
+      "names": [
+        "normaliserEnteteHistorique"
+      ],
+      "start": 5789,
+      "end": 5791
+    },
+    {
+      "names": [
+        "trouverColonneHistorique"
+      ],
+      "start": 5793,
+      "end": 5796
+    },
+    {
+      "names": [
+        "optionsColonnesHistorique"
+      ],
+      "start": 5798,
+      "end": 5800
+    },
+    {
+      "names": [
+        "ouvrirMappingHistoriqueNumbers"
+      ],
+      "start": 5802,
+      "end": 5829
+    },
+    {
+      "names": [
+        "changerFeuilleHistorique"
+      ],
+      "start": 5831,
+      "end": 5834
+    },
+    {
+      "names": [
+        "valeurHistorique"
+      ],
+      "start": 5836,
+      "end": 5839
+    },
+    {
+      "names": [
+        "dateHistoriqueEmma"
+      ],
+      "start": 5841,
+      "end": 5852
+    },
+    {
+      "names": [
+        "montantHistoriqueEmma"
+      ],
+      "start": 5854,
+      "end": 5860
+    },
+    {
+      "names": [
+        "lignesImportHistoriquePreparees"
+      ],
+      "start": 5862,
+      "end": 5890
+    },
+    {
+      "names": [
+        "actualiserPreviewHistorique"
+      ],
+      "start": 5892,
+      "end": 5902
+    },
+    {
+      "names": [
+        "validerImportHistoriqueNumbers"
+      ],
+      "start": 5904,
+      "end": 5913
+    },
+    {
+      "names": [
+        "currentDepotType",
+        "currentDepotBanqueId"
+      ],
+      "start": 5918,
+      "end": 5918
+    },
+    {
+      "names": [
+        "openSelDepot"
+      ],
+      "start": 5920,
+      "end": 5941
+    },
+    {
+      "names": [
+        "updDepot"
+      ],
+      "start": 5943,
+      "end": 5946
+    },
+    {
+      "names": [
+        "valDepot"
+      ],
+      "start": 5948,
+      "end": 5960
+    },
+    {
+      "names": [
+        "importedMouvements"
+      ],
+      "start": 5965,
+      "end": 5965
+    },
+    {
+      "names": [
+        "detecterCategorieImport"
+      ],
+      "start": 5967,
+      "end": 5974
+    },
+    {
+      "names": [
+        "importBanquePDF"
+      ],
+      "start": 5976,
+      "end": 6029
+    },
+    {
+      "names": [
+        "importBanqueCSV"
+      ],
+      "start": 6031,
+      "end": 6071
+    },
+    {
+      "names": [
+        "importBanqueImage"
+      ],
+      "start": 6073,
+      "end": 6117
+    },
+    {
+      "names": [
+        "CATEGORIES_BANQUE"
+      ],
+      "start": 6119,
+      "end": 6119
+    },
+    {
+      "names": [
+        "CATEGORIES_CHARGES_BANQUE"
+      ],
+      "start": 6120,
+      "end": 6120
+    },
+    {
+      "names": [
+        "estCategorieChargeBanque"
+      ],
+      "start": 6122,
+      "end": 6124
+    },
+    {
+      "names": [
+        "synchroniserAchatVariableMois"
+      ],
+      "start": 6126,
+      "end": 6139
+    },
+    {
+      "names": [
+        "calculerTvaBanque"
+      ],
+      "start": 6141,
+      "end": 6145
+    },
+    {
+      "names": [
+        "securiserLiensChargesParMoisEmma"
+      ],
+      "start": 6147,
+      "end": 6166
+    },
+    {
+      "names": [
+        "lierChargeImporteeAuMouvement"
+      ],
+      "start": 6168,
+      "end": 6188
+    },
+    {
+      "names": [
+        "signatureRapprochementEmma"
+      ],
+      "start": 6190,
+      "end": 6192
+    },
+    {
+      "names": [
+        "apprendreRapprochementEmma"
+      ],
+      "start": 6194,
+      "end": 6212
+    },
+    {
+      "names": [
+        "regleApprisePourBanque"
+      ],
+      "start": 6214,
+      "end": 6229
+    },
+    {
+      "names": [
+        "chargeCorrespondantARegleEmma"
+      ],
+      "start": 6231,
+      "end": 6238
+    },
+    {
+      "names": [
+        "similariteLibellesBanque"
+      ],
+      "start": 6240,
+      "end": 6246
+    },
+    {
+      "names": [
+        "estDepotEspecesBanque"
+      ],
+      "start": 6248,
+      "end": 6253
+    },
+    {
+      "names": [
+        "plageRechercheDepotEspeces"
+      ],
+      "start": 6255,
+      "end": 6264
+    },
+    {
+      "names": [
+        "selectionEspecesProbablePourDepot"
+      ],
+      "start": 6266,
+      "end": 6291
+    },
+    {
+      "names": [
+        "selectionVirementProbable"
+      ],
+      "start": 6293,
+      "end": 6318
+    },
+    {
+      "names": [
+        "trouverSuggestionRapprochementBanque"
+      ],
+      "start": 6320,
+      "end": 6381
+    },
+    {
+      "names": [
+        "actualiserDernierCycleChargeLissee"
+      ],
+      "start": 6383,
+      "end": 6391
+    },
+    {
+      "names": [
+        "ouvrirSuggestionRapprochementBanque"
+      ],
+      "start": 6393,
+      "end": 6405
+    },
+    {
+      "names": [
+        "renderImportBanqueResult"
+      ],
+      "start": 6408,
+      "end": 6456
+    },
+    {
+      "names": [
+        "modifierMouvementImporte"
+      ],
+      "start": 6458,
+      "end": 6461
+    },
+    {
+      "names": [
+        "importerMouvement"
+      ],
+      "start": 6463,
+      "end": 6497
+    },
+    {
+      "names": [
+        "importerTousMouvements"
+      ],
+      "start": 6499,
+      "end": 6538
+    },
+    {
+      "names": [
+        "suggestionRapprochementCaisseIdsEmma"
+      ],
+      "start": 6543,
+      "end": 6543
+    },
+    {
+      "names": [
+        "ouvrirRapprochementCaisse"
+      ],
+      "start": 6545,
+      "end": 6600
+    },
+    {
+      "names": [
+        "updateRapListe"
+      ],
+      "start": 6602,
+      "end": 6672
+    },
+    {
+      "names": [
+        "rapToggleAll"
+      ],
+      "start": 6674,
+      "end": 6679
+    },
+    {
+      "names": [
+        "updateRapTotal"
+      ],
+      "start": 6681,
+      "end": 6693
+    },
+    {
+      "names": [
+        "validerRapprochementCaisse"
+      ],
+      "start": 6695,
+      "end": 6732
+    },
+    {
+      "names": [
+        "ouvrirRapprochementCharge"
+      ],
+      "start": 6734,
+      "end": 6772
+    },
+    {
+      "names": [
+        "validerRapprochementCharge"
+      ],
+      "start": 6774,
+      "end": 6820
+    },
+    {
+      "names": [
+        "DB_FACTURES"
+      ],
+      "start": 6825,
+      "end": 6825
+    },
+    {
+      "names": [
+        "loadFactures"
+      ],
+      "start": 6827,
+      "end": 6833
+    },
+    {
+      "names": [
+        "saveFacture"
+      ],
+      "start": 6835,
+      "end": 6838
+    },
+    {
+      "names": [
+        "nombreFactureEmma"
+      ],
+      "start": 6840,
+      "end": 6848
+    },
+    {
+      "names": [
+        "ouvrirFactureManuelle"
+      ],
+      "start": 6850,
+      "end": 6870
+    },
+    {
+      "names": [
+        "enregistrerFactureManuelle"
+      ],
+      "start": 6872,
+      "end": 6901
+    },
+    {
+      "names": [
+        "deleteFactureFB"
+      ],
+      "start": 6903,
+      "end": 6906
+    },
+    {
+      "names": [
+        "lirePdfFacturePourIA"
+      ],
+      "start": 6908,
+      "end": 6935
+    },
+    {
+      "names": [
+        "convertirImageFacturePourIA"
+      ],
+      "start": 6937,
+      "end": 6955
+    },
+    {
+      "names": [
+        "importerFacture"
+      ],
+      "start": 6957,
+      "end": 7024
+    },
+    {
+      "names": [
+        "tvaDetailMois"
+      ],
+      "start": 7026,
+      "end": 7026
+    },
+    {
+      "names": [
+        "renderTvaDetail"
+      ],
+      "start": 7028,
+      "end": 7089
+    },
+    {
+      "names": [
+        "renderFactures"
+      ],
+      "start": 7091,
+      "end": 7132
+    },
+    {
+      "names": [
+        "importerFacturesMultiples"
+      ],
+      "start": 7135,
+      "end": 7146
+    },
+    {
+      "names": [
+        "importerUneFacture"
+      ],
+      "start": 7148,
+      "end": 7217
+    },
+    {
+      "names": [
+        "matcherToutesFactures"
+      ],
+      "start": 7219,
+      "end": 7241
+    },
+    {
+      "names": [
+        "getFacturesLieesA"
+      ],
+      "start": 7243,
+      "end": 7245
+    },
+    {
+      "names": [
+        "recalcTvaLigneBanque"
+      ],
+      "start": 7247,
+      "end": 7254
+    },
+    {
+      "names": [
+        "ouvrirDetailRapprochement"
+      ],
+      "start": 7256,
+      "end": 7295
+    },
+    {
+      "names": [
+        "delierCharge"
+      ],
+      "start": 7297,
+      "end": 7317
+    },
+    {
+      "names": [
+        "creerEtLierChargeAuto"
+      ],
+      "start": 7319,
+      "end": 7344
+    },
+    {
+      "names": [
+        "delierFacture"
+      ],
+      "start": 7346,
+      "end": 7358
+    },
+    {
+      "names": [
+        "ouvrirRapprochementMultiFactures"
+      ],
+      "start": 7360,
+      "end": 7400
+    },
+    {
+      "names": [
+        "updateMultiFacturesTotal"
+      ],
+      "start": 7402,
+      "end": 7416
+    },
+    {
+      "names": [
+        "validerRapprochementMultiFactures"
+      ],
+      "start": 7418,
+      "end": 7439
+    },
+    {
+      "names": [
+        "suggererRapprochementIA"
+      ],
+      "start": 7441,
+      "end": 7495
+    },
+    {
+      "names": [
+        "renderSansTva"
+      ],
+      "start": 7498,
+      "end": 7530
+    },
+    {
+      "names": [
+        "addNoTva"
+      ],
+      "start": 7532,
+      "end": 7537
+    },
+    {
+      "names": [
+        "clearNoTva"
+      ],
+      "start": 7539,
+      "end": 7543
+    },
+    {
+      "names": [
+        "ouvrirRapprochementFacture"
+      ],
+      "start": 7545,
+      "end": 7567
+    },
+    {
+      "names": [
+        "validerRapprochementFacture"
+      ],
+      "start": 7569,
+      "end": 7584
+    },
+    {
+      "names": [
+        "delFacture"
+      ],
+      "start": 7586,
+      "end": 7592
+    },
+    {
+      "names": [
+        "tvaCollecteeDetail"
+      ],
+      "start": 7595,
+      "end": 7598
+    },
+    {
+      "names": [
+        "tvaDeductibleDetail"
+      ],
+      "start": 7599,
+      "end": 7605
+    },
+    {
+      "names": [
+        "mCtx",
+        "mEditId"
+      ],
+      "start": 7610,
+      "end": 7610
+    },
+    {
+      "names": [
+        "openModal"
+      ],
+      "start": 7612,
+      "end": 7625
+    },
+    {
+      "names": [
+        "buildForm"
+      ],
+      "start": 7628,
+      "end": 7749
+    },
+    {
+      "names": [
+        "calcTvaAuto"
+      ],
+      "start": 7751,
+      "end": 7765
+    },
+    {
+      "names": [
+        "setPrat"
+      ],
+      "start": 7767,
+      "end": 7772
+    },
+    {
+      "names": [
+        "changerTypeCaisse"
+      ],
+      "start": 7774,
+      "end": 7781
+    },
+    {
+      "names": [
+        "g"
+      ],
+      "start": 7783,
+      "end": 7783
+    },
+    {
+      "names": [
+        "saveEntry"
+      ],
+      "start": 7785,
+      "end": 7867
+    },
+    {
+      "names": [
+        "editEntry"
+      ],
+      "start": 7869,
+      "end": 7869
+    },
+    {
+      "names": [
+        "delEntry"
+      ],
+      "start": 7871,
+      "end": 7878
+    },
+    {
+      "names": [
+        "closeMo"
+      ],
+      "start": 7880,
+      "end": 7881
+    },
+    {
+      "names": [
+        "toast"
+      ],
+      "start": 7883,
+      "end": 7887
+    },
+    {
+      "names": [
+        "exportComptaPDF"
+      ],
+      "start": 7896,
+      "end": 7931
+    },
+    {
+      "names": [
+        "noTVAList"
+      ],
+      "start": 7932,
+      "end": 7932
+    },
+    {
+      "names": [
+        "openTVA"
+      ],
+      "start": 7934,
+      "end": 7983
+    },
+    {
+      "names": [
+        "saveTVA"
+      ],
+      "start": 7985,
+      "end": 7992
+    },
+    {
+      "names": [
+        "addNoTVA"
+      ],
+      "start": 7994,
+      "end": 7998
+    },
+    {
+      "names": [
+        "clearNoTVA"
+      ],
+      "start": 8000,
+      "end": 8004
+    },
+    {
+      "names": [
+        "openSemaine"
+      ],
+      "start": 8006,
+      "end": 8136
+    },
+    {
+      "names": [
+        "saveTelClient"
+      ],
+      "start": 8137,
+      "end": 8143
+    },
+    {
+      "names": [
+        "openRapide"
+      ],
+      "start": 8147,
+      "end": 8217
+    },
+    {
+      "names": [
+        "setRPrat"
+      ],
+      "start": 8219,
+      "end": 8231
+    },
+    {
+      "names": [
+        "setRMode"
+      ],
+      "start": 8233,
+      "end": 8242
+    },
+    {
+      "names": [
+        "setRPrest"
+      ],
+      "start": 8244,
+      "end": 8251
+    },
+    {
+      "names": [
+        "setRPrestSel"
+      ],
+      "start": 8253,
+      "end": 8259
+    },
+    {
+      "names": [
+        "saveRapide"
+      ],
+      "start": 8261,
+      "end": 8291
+    },
+    {
+      "names": [
+        "cvTransaction"
+      ],
+      "start": 8296,
+      "end": 8296
+    },
+    {
+      "names": [
+        "openCaisseESP"
+      ],
+      "start": 8298,
+      "end": 8304
+    },
+    {
+      "names": [
+        "renderCVModal"
+      ],
+      "start": 8306,
+      "end": 8413
+    },
+    {
+      "names": [
+        "cvAjuster"
+      ],
+      "start": 8415,
+      "end": 8422
+    },
+    {
+      "names": [
+        "validerCaisseESP"
+      ],
+      "start": 8424,
+      "end": 8452
+    },
+    {
+      "names": [
+        "depotAutoState"
+      ],
+      "start": 8457,
+      "end": 8457
+    },
+    {
+      "names": [
+        "openDepotAuto"
+      ],
+      "start": 8459,
+      "end": 8465
+    },
+    {
+      "names": [
+        "renderDepotAutoModal"
+      ],
+      "start": 8467,
+      "end": 8574
+    },
+    {
+      "names": [
+        "depotAutoSetPrat"
+      ],
+      "start": 8576,
+      "end": 8580
+    },
+    {
+      "names": [
+        "depotAutoToggleJour"
+      ],
+      "start": 8582,
+      "end": 8598
+    },
+    {
+      "names": [
+        "depotAutoCalcMontant"
+      ],
+      "start": 8600,
+      "end": 8614
+    },
+    {
+      "names": [
+        "depotAutoValiderJours"
+      ],
+      "start": 8616,
+      "end": 8619
+    },
+    {
+      "names": [
+        "depotAutoAjuster"
+      ],
+      "start": 8621,
+      "end": 8629
+    },
+    {
+      "names": [
+        "validerDepotAuto"
+      ],
+      "start": 8631,
+      "end": 8650
+    },
+    {
+      "names": [
+        "BILLETS"
+      ],
+      "start": 8655,
+      "end": 8655
+    },
+    {
+      "names": [
+        "PIECES"
+      ],
+      "start": 8656,
+      "end": 8656
+    },
+    {
+      "names": [
+        "COUPURES"
+      ],
+      "start": 8657,
+      "end": 8657
+    },
+    {
+      "names": [
+        "CV"
+      ],
+      "start": 8659,
+      "end": 8659
+    },
+    {
+      "names": [
+        "loadCV"
+      ],
+      "start": 8661,
+      "end": 8679
+    },
+    {
+      "names": [
+        "saveCV"
+      ],
+      "start": 8681,
+      "end": 8690
+    },
+    {
+      "names": [
+        "totalCV"
+      ],
+      "start": 8692,
+      "end": 8697
+    },
+    {
+      "names": [
+        "confirmCloture"
+      ],
+      "start": 8699,
+      "end": 8711
+    },
+    {
+      "names": [
+        "renderCaisseVirtuelle"
+      ],
+      "start": 8713,
+      "end": 8794
+    },
+    {
+      "names": [
+        "cvWidgetAdd"
+      ],
+      "start": 8796,
+      "end": 8801
+    },
+    {
+      "names": [
+        "cvWidgetRemove"
+      ],
+      "start": 8803,
+      "end": 8808
+    },
+    {
+      "names": [
+        "statsPrestVue"
+      ],
+      "start": 8813,
+      "end": 8813
+    },
+    {
+      "names": [
+        "openStatsPrestations"
+      ],
+      "start": 8815,
+      "end": 8820
+    },
+    {
+      "names": [
+        "renderStatsPrest"
+      ],
+      "start": 8822,
+      "end": 8891
+    },
+    {
+      "names": [
+        "openNouvellesClientes"
+      ],
+      "start": 8896,
+      "end": 8941
+    },
+    {
+      "names": [
+        "bTabActive"
+      ],
+      "start": 8946,
+      "end": 8946
+    },
+    {
+      "names": [
+        "goBTab"
+      ],
+      "start": 8948,
+      "end": 8962
+    },
+    {
+      "names": [
+        "renderBoutique"
+      ],
+      "start": 8964,
+      "end": 8966
+    },
+    {
+      "names": [
+        "renderBProduits"
+      ],
+      "start": 8968,
+      "end": 9065
+    },
+    {
+      "names": [
+        "openAddProduit"
+      ],
+      "start": 9067,
+      "end": 9076
+    },
+    {
+      "names": [
+        "openEditProduit"
+      ],
+      "start": 9078,
+      "end": 9089
+    },
+    {
+      "names": [
+        "buildFormProduit"
+      ],
+      "start": 9091,
+      "end": 9136
+    },
+    {
+      "names": [
+        "saveProduit"
+      ],
+      "start": 9138,
+      "end": 9163
+    },
+    {
+      "names": [
+        "adjStock"
+      ],
+      "start": 9165,
+      "end": 9171
+    },
+    {
+      "names": [
+        "delProduit"
+      ],
+      "start": 9173,
+      "end": 9179
+    },
+    {
+      "names": [
+        "renderBLots"
+      ],
+      "start": 9180,
+      "end": 9252
+    },
+    {
+      "names": [
+        "openCreateLot"
+      ],
+      "start": 9254,
+      "end": 9264
+    },
+    {
+      "names": [
+        "openEditLot"
+      ],
+      "start": 9266,
+      "end": 9277
+    },
+    {
+      "names": [
+        "buildFormLot"
+      ],
+      "start": 9279,
+      "end": 9321
+    },
+    {
+      "names": [
+        "adjLotCompo"
+      ],
+      "start": 9323,
+      "end": 9329
+    },
+    {
+      "names": [
+        "updateLotCout"
+      ],
+      "start": 9331,
+      "end": 9340
+    },
+    {
+      "names": [
+        "saveLot"
+      ],
+      "start": 9342,
+      "end": 9385
+    },
+    {
+      "names": [
+        "assemblerLot"
+      ],
+      "start": 9387,
+      "end": 9408
+    },
+    {
+      "names": [
+        "adjLotStock"
+      ],
+      "start": 9410,
+      "end": 9428
+    },
+    {
+      "names": [
+        "delLot"
+      ],
+      "start": 9430,
+      "end": 9436
+    },
+    {
+      "names": [
+        "openSuggestIA"
+      ],
+      "start": 9441,
+      "end": 9637
+    },
+    {
+      "names": [
+        "useSuggPreconfig"
+      ],
+      "start": 9639,
+      "end": 9644
+    },
+    {
+      "names": [
+        "renderBVentes"
+      ],
+      "start": 9646,
+      "end": 9768
+    },
+    {
+      "names": [
+        "openAddVente"
+      ],
+      "start": 9770,
+      "end": 9832
+    },
+    {
+      "names": [
+        "setVPrat"
+      ],
+      "start": 9834,
+      "end": 9847
+    },
+    {
+      "names": [
+        "updateVentePrix"
+      ],
+      "start": 9849,
+      "end": 9855
+    },
+    {
+      "names": [
+        "updateVenteCommission"
+      ],
+      "start": 9857,
+      "end": 9874
+    },
+    {
+      "names": [
+        "saveVente"
+      ],
+      "start": 9876,
+      "end": 9917
+    },
+    {
+      "names": [
+        "marquerCommissionVersee"
+      ],
+      "start": 9919,
+      "end": 9925
+    },
+    {
+      "names": [
+        "marquerRedevVersee"
+      ],
+      "start": 9927,
+      "end": 9933
+    },
+    {
+      "names": [
+        "delVente"
+      ],
+      "start": 9935,
+      "end": 9954
+    },
+    {
+      "names": [
+        "PALIERS"
+      ],
+      "start": 9959,
+      "end": 9963
+    },
+    {
+      "names": [
+        "caPalier"
+      ],
+      "start": 9965,
+      "end": 9972
+    },
+    {
+      "names": [
+        "caClienteCumul"
+      ],
+      "start": 9974,
+      "end": 9977
+    },
+    {
+      "names": [
+        "dernierCadeau"
+      ],
+      "start": 9979,
+      "end": 9984
+    },
+    {
+      "names": [
+        "moisDepuisCadeau"
+      ],
+      "start": 9986,
+      "end": 9991
+    },
+    {
+      "names": [
+        "estEligible"
+      ],
+      "start": 9993,
+      "end": 9996
+    },
+    {
+      "names": [
+        "renderFidelite"
+      ],
+      "start": 9998,
+      "end": 10092
+    },
+    {
+      "names": [
+        "offrirCadeau"
+      ],
+      "start": 10094,
+      "end": 10121
+    },
+    {
+      "names": [
+        "updatePrixPrestation"
+      ],
+      "start": 10123,
+      "end": 10128
+    },
+    {
+      "names": [
+        "nomPrestationAgendaEmma"
+      ],
+      "start": 10130,
+      "end": 10135
+    },
+    {
+      "names": [
+        "getPrixPrestation"
+      ],
+      "start": 10136,
+      "end": 10160
+    },
+    {
+      "names": [
+        "agendaData"
+      ],
+      "start": 10165,
+      "end": 10165
+    },
+    {
+      "names": [
+        "importerPlanity"
+      ],
+      "start": 10183,
+      "end": 10296
+    },
+    {
+      "names": [
+        "checkCorrespondancesPrestations"
+      ],
+      "start": 10298,
+      "end": 10318
+    },
+    {
+      "names": [
+        "openCorrespondancesPrestations"
+      ],
+      "start": 10319,
+      "end": 10423
+    },
+    {
+      "names": [
+        "afficherCreationPrestation"
+      ],
+      "start": 10425,
+      "end": 10468
+    },
+    {
+      "names": [
+        "creerNouvellePrestation"
+      ],
+      "start": 10470,
+      "end": 10495
+    },
+    {
+      "names": [
+        "enregistrerCorrespondances"
+      ],
+      "start": 10497,
+      "end": 10517
+    },
+    {
+      "names": [
+        "renderAgenda"
+      ],
+      "start": 10519,
+      "end": 10581
+    },
+    {
+      "names": [
+        "prefillFromAgenda"
+      ],
+      "start": 10629,
+      "end": 10677
+    },
+    {
+      "names": [
+        "checkNouvellesPrestations"
+      ],
+      "start": 10679,
+      "end": 10708
+    },
+    {
+      "names": [
+        "ajouterPrestationAgenda"
+      ],
+      "start": 10710,
+      "end": 10721
+    },
+    {
+      "names": [
+        "fichePaieEnAttente"
+      ],
+      "start": 10726,
+      "end": 10726
+    },
+    {
+      "names": [
+        "importerFichePaie"
+      ],
+      "start": 10728,
+      "end": 10825
+    },
+    {
+      "names": [
+        "ajouterSalaireManuel"
+      ],
+      "start": 10827,
+      "end": 10850
+    },
+    {
+      "names": [
+        "lignesSalaireEmmaMoisChargeEmma"
+      ],
+      "start": 10852,
+      "end": 10856
+    },
+    {
+      "names": [
+        "moisPaiementSalaireEmma"
+      ],
+      "start": 10858,
+      "end": 10860
+    },
+    {
+      "names": [
+        "montantVerseSalaireFixesEmma"
+      ],
+      "start": 10862,
+      "end": 10865
+    },
+    {
+      "names": [
+        "verseSalaireEffectifEmma"
+      ],
+      "start": 10867,
+      "end": 10872
+    },
+    {
+      "names": [
+        "mettreAJourPrevuSalaireFixeEmma"
+      ],
+      "start": 10874,
+      "end": 10890
+    },
+    {
+      "names": [
+        "synchroniserPrevusSalairesExistantsEmma"
+      ],
+      "start": 10892,
+      "end": 10898
+    },
+    {
+      "names": [
+        "totalSalaireDu"
+      ],
+      "start": 10900,
+      "end": 10902
+    },
+    {
+      "names": [
+        "mensualiteDetteSalairePourMois"
+      ],
+      "start": 10904,
+      "end": 10915
+    },
+    {
+      "names": [
+        "openPlanSalaire"
+      ],
+      "start": 10917,
+      "end": 10934
+    },
+    {
+      "names": [
+        "validerPlanSalaire"
+      ],
+      "start": 10936,
+      "end": 10947
+    },
+    {
+      "names": [
+        "renderSalaires"
+      ],
+      "start": 10949,
+      "end": 10999
+    },
+    {
+      "names": [
+        "openVerserSalaire"
+      ],
+      "start": 11001,
+      "end": 11025
+    },
+    {
+      "names": [
+        "validerVersement"
+      ],
+      "start": 11027,
+      "end": 11061
+    },
+    {
+      "names": [
+        "delSalaire"
+      ],
+      "start": 11063,
+      "end": 11069
+    }
+  ],
+  "testedFunctions": [
+    "caNet",
+    "redevanceAcomptesSas",
+    "redevDeposee",
+    "redevDue",
+    "tvaCollectee",
+    "tvaDed",
+    "tvaNette",
+    "semainesDuMois",
+    "inSem",
+    "calculerTvaBanque",
+    "fa",
+    "fm",
+    "inM",
+    "dm",
+    "prevMois",
+    "nextMoisStr",
+    "totalSalaireDu",
+    "montantVerseSalaireFixesEmma"
+  ],
+  "notIncluded": [
+    "Firebase initialization/authentication and production writes",
+    "old Glow and House seeds",
+    "Journal synchronization",
+    "original top-level event wiring",
+    "separate micro UI and external bank personal integration"
+  ]
+}

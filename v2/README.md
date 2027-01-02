@@ -25,3 +25,10 @@ Conditions impératives avant toute modification des données ou mise en ligne :
 5. Tests de non-régression comptable, mobile, impression, sauvegarde et synchronisation. Accord d'Emma avant changement de version en ligne.
 
 En l'absence de sauvegarde de données réelle et vérifiée : **publication bloquée**.
+
+## Extraction comptable — étape 2
+L'archive du code d'origine reste intacte ; la préversion ne charge pas `app-core.js`. L'extracteur `scripts/extract-accounting.cjs` parcourt son AST et isole les déclarations nécessaires aux contrôleurs comptables ; les sources originales ne sont pas modifiées. Sur la base de référence, le candidat généré mesure 383 122 octets contre 1 755 459 pour `app-core.js` (−78,2 %). Ce chiffre concerne uniquement ces deux fichiers, pas la taille totale du produit fini. Le candidat (non chargé et non inclus dans le dépôt) n'est pas un remplacement fonctionnel complet : les dépendances externes, accès et écritures restent bloqués. Les fonctions de calcul et transformations de rapprochement extraites dans `accounting/kernel.mjs` et `accounting/micro-kernel.mjs` sont testées sur des données fictives, sans accès à Firebase. Le rapport d'extraction identifie les déclarations et limites.
+
+Depuis la racine contenant les sources d'origine, générer le candidat localement avec `node --expose-internals scripts/extract-accounting.cjs app-core.js v2/accounting`. Ne pas y intégrer de données utilisateurs. L'écran Comptabilité de la préversion permet maintenant d'examiner un fichier de sauvegarde sur l'appareil, en mémoire, sans le restaurer, le transmettre ou l'enregistrer. Il signale les exports historiques incomplets, les erreurs de somme de contrôle et les sources restant à vérifier ; ce n'est pas une validation de restauration.
+
+Tests : `node --test tests/v2-isolation.test.mjs tests/v2-accounting.test.mjs`. Un export de production réellement complet et une restauration de test restent obligatoires ; les tests fictifs ne les remplacent pas. 
