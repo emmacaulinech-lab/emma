@@ -1,4 +1,5 @@
 import * as M from './model.mjs';
+import {makeBudgetFlexUI} from './budget-flex-ui.mjs';
 import {inspectAccountingFile} from './accounting/audit.mjs';
 import {renderHouseholdView,validateConfig,confirmPlan,completeTask,closePlan,occurrences} from '../modules/household-plan.mjs';
 const KEY='emma-os-v2-isolated-preview-v1';
@@ -9,13 +10,14 @@ const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(state));persistenceE
 const iso=M.TODAY,format=d=>new Date(d+'T12:00:00Z').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'});
 let day=iso(),menuWeek=M.monday(day),houseUI={day,tab:'plan'},page='today',session=state.pendingSession?{...state.pendingSession,running:false}:null,tick=null;
 const view=$('#view'),buttons=(label,action,cl='')=>'<button class="'+cl+'" data-act="'+action+'">'+esc(label)+'</button>';
+const budgetUI=makeBudgetFlexUI(view,{getBudget:()=>state.budgetFlex,commit:b=>{state.budgetFlex=b;save()},today:iso,refresh:render});
 const notice=t=>'<div class="notice">'+esc(t)+'</div>';
 function change(p){if(session&&page==='glow'&&p!=='glow'){pause();}page=p;render();}
 function render(){
  document.querySelectorAll('[data-page]').forEach(x=>x.classList.toggle('active',x.dataset.page===page));
- $('#page-title').textContent=({today:'Mon Journal',glow:'My Glow Journey',meals:'Mes repas',house:'Maison à deux',reset:'Sunday Reset',account:'Ma compta'})[page];
+ $('#page-title').textContent=({today:'Mon Journal',glow:'My Glow Journey',meals:'Mes repas',house:'Maison à deux',reset:'Sunday Reset',money:'Mon argent',account:'Ma compta'})[page];
  if(page==='house'){renderHouse();return}
- view.innerHTML=(persistenceError?notice(persistenceError):'')+({today:renderToday,glow:renderGlow,meals:renderMeals,reset:renderReset,account:renderCompta}[page]||renderToday)();
+ view.innerHTML=(persistenceError?notice(persistenceError):'')+({today:renderToday,glow:renderGlow,meals:renderMeals,reset:renderReset,money:budgetUI.render,account:renderCompta}[page]||renderToday)();
  if(session&&page==='glow')updateTimer();
 }
 function renderToday(){
@@ -59,7 +61,7 @@ function renderMeals(){
 }
 function renderReset(){
  const next=M.offset(M.monday(day),7),week=M.monday(day),review=state.reviews[week]||{},done=Object.entries(state.sessions).filter(([d])=>d>=week&&d<=M.offset(week,6));
- return '<section class="card hero"><span class="eyebrow">Mon rendez-vous hebdomadaire</span><h2>Sunday Reset ♡</h2><p>Un bilan surtout basé sur ton confort et ta régularité.</p></section><div class="grid"><section class="card"><h2>'+done.length+' séances</h2><p>'+done.reduce((m,[,s])=>m+s.minutes,0)+' minutes enregistrées</p></section><section class="card"><h2>Mon ressenti</h2><div class="form"><label>Énergie<select id="review-energy">'+['Bonne','Moyenne','Faible'].map(x=>'<option '+(review.energy===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label><label>Commentaire<input id="review-text" value="'+esc(review.text||'')+'"></label>'+buttons('Enregistrer','review','primary')+'</div></section></div><section class="card" style="margin-top:16px"><h2>Préparer la semaine prochaine</h2><p>À partir du '+next+'</p><div class="actions">'+buttons('Voir les séances','next-week')+buttons('Préparer mes menus','next-menu','primary')+buttons('Vérifier mes tâches','go-house')+'</div></section>';
+ return '<section class="card hero"><span class="eyebrow">Mon rendez-vous hebdomadaire</span><h2>Sunday Reset ♡</h2><p>Un bilan surtout basé sur ton confort et ta régularité.</p></section><div class="grid"><section class="card"><h2>'+done.length+' séances</h2><p>'+done.reduce((m,[,s])=>m+s.minutes,0)+' minutes enregistrées</p></section><section class="card"><h2>Mon ressenti</h2><div class="form"><label>Énergie<select id="review-energy">'+['Bonne','Moyenne','Faible'].map(x=>'<option '+(review.energy===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label><label>Commentaire<input id="review-text" value="'+esc(review.text||'')+'"></label>'+buttons('Enregistrer','review','primary')+'</div></section></div><section class="card" style="margin-top:16px"><h2>Préparer la semaine prochaine</h2><p>À partir du '+next+'</p><div class="actions">'+buttons('Voir les séances','next-week')+buttons('Préparer mes menus','next-menu','primary')+buttons('Vérifier mes tâches','go-house')+buttons('Bilan Budget Flex','go-money','primary')+'</div></section>';
 }
 function modal(html){const x=document.createElement('div');x.className='modal';x.innerHTML='<section class="card">'+html+'<div class="actions">'+buttons('Fermer','close-modal')+'</div></section>';document.body.append(x)}
 document.addEventListener('click',e=>{
