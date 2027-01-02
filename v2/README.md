@@ -1,0 +1,27 @@
+# EMMA OS 2.0 — prototype isolé
+
+## Statut et protections
+- Base de référence : `main` au commit `7b4b79161309a13dfa58ca46925a48811feeeb08`.
+- Les fichiers de la version actuelle et ses règles Firebase sont inchangés. Cette préversion se trouve dans `v2/` et n'est pas déployée.
+- La comptabilité SAS, micro et personnelle n'est ni chargée ni migrée. Le lien vers l'application actuelle ouvre une nouvelle fenêtre, séparément.
+- La page de test n'importe aucun SDK Firebase, ne lance aucune requête réseau de données et interdit les connexions réseau par CSP. Elle a une clé de stockage locale dédiée. Ne jamais copier le catalogue privé ou un export comptable dans ce dépôt public.
+- Le catalogue Maison validé est importé depuis le JSON privé existant. Réutilisation du moteur de fréquences, rotation, report, validation et impression existant ; pas de reprise automatique des anciennes tâches.
+- Les menus sont des propositions locales déterministes, éditables ; pas encore une IA personnalisée. Les quantités sont celles des recettes (pas des cibles alimentaires). Les repas consommés constituent un registre distinct.
+- GLOW : cycle initial 4 + 8 semaines, modèles tapis/renforcement, calendrier adapté, lecteur, bilan, cycles de suite, pause. La progression individualisée, l'automatisation complète du Journal, les alternatives IA, l'animation et les signaux sonores, le stock/restes avancés et la synchronisation multiappareils restent à développer/tester. Aucun objectif de perte de poids ou de restriction alimentaire.
+
+## Prévisualisation
+Depuis la racine du dépôt, servir les fichiers en HTTP local : `python3 -m http.server 8765`, puis ouvrir `http://localhost:8765/v2/`. Ne pas déployer sur la branche principale. Les images utilisent les ressources existantes du dépôt.
+
+`node --test tests/v2-isolation.test.mjs` vérifie les règles principales et l'export de sauvegarde sur données fictives. Les tests de navigateurs et appareils réels sont un prérequis supplémentaire.
+
+## Barrière avant migration ou production
+Le bouton Exporter JSON de l'application actuelle ne couvre pas forcément les documents micro séparés. En particulier, le registre micro, les compteurs et les factures mensuelles existent dans des documents supplémentaires, ainsi que des références aux projets externes et au stockage. `accounting-backup.mjs` est une bibliothèque asynchrone de lecture seule à intégrer **dans un contexte authentifié explicitement validé**, pas à exécuter dans le prototype. Elle lit les collections autorisées depuis le serveur et produit une somme de contrôle SHA-256 ; elle ne contient aucune écriture ni commande de restauration. Couverture des autres projets, pièces jointes de stockage, sous-collections et permissions à inventorier et vérifier séparément. Ne jamais transférer de données comptables dans GitHub.
+
+Conditions impératives avant toute modification des données ou mise en ligne :
+1. Export réel, complet et privé de chaque source comptable, avec inventaire des documents (SAS, Micro, personnel, factures, compteurs, rapprochements, paramètres, pièces jointes et projets utilisés).
+2. Vérifier la lisibilité et les empreintes des sauvegardes. Une somme de contrôle seule ne garantit pas la complétude. Tester la restauration dans un environnement séparé avec les droits adéquats, sans écrire sur la production.
+3. Vérifier les chiffres et les rapprochements sur une copie de données ou par comparaison en lecture seule. Garder les anciennes versions.
+4. Mettre les nouveaux modules dans un espace de données distinct et ne jamais appeler l'ancienne sauvegarde globale pour stocker une tâche, un repas ou une séance.
+5. Tests de non-régression comptable, mobile, impression, sauvegarde et synchronisation. Accord d'Emma avant changement de version en ligne.
+
+En l'absence de sauvegarde de données réelle et vérifiée : **publication bloquée**.
